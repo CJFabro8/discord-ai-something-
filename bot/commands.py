@@ -122,9 +122,11 @@ class SerisCommands(commands.Cog):
         await interaction.response.defer(thinking=True)
         await self.bot.voice.join(channel, interaction.channel_id)
         personality = await self.bot.conversation.personality_for(interaction.guild.id)
+        listening = self.bot.listener.is_listening(interaction.guild.id)
         await interaction.followup.send(
             f"🎙️ Joined {channel.mention}. Mention me or reply to me in {interaction.channel.mention if interaction.channel else 'this channel'} "
-            f"and I'll answer out loud. Use `/speak` to talk to me directly, and `/leave` when you're done.",
+            f"and I'll answer out loud. Use `/speak` to talk to me directly, and `/leave` when you're done."
+            + ("\n👂 I can hear your mic too, so just talk to me." if listening else ""),
             allowed_mentions=SAFE_MENTIONS,
         )
         if personality.greeting:
@@ -211,6 +213,9 @@ class SerisCommands(commands.Cog):
             f"**Model:** `{self.bot.settings.elevenlabs_model}`",
             f"**Speak replies automatically in voice:** {'on' if gs.get('autospeak', 1) else 'off'}",
             f"**Connected to:** {vc.channel.mention if vc else 'no voice channel'}",
+            "**Listening (mic → reply):** "
+            + ("on" if self.bot.listener.is_listening(interaction.guild.id) else "available" if self.bot.listener.available
+               else f"unavailable: {self.bot.listener.unavailable_reason()}"),
         ]
         await interaction.response.send_message("\n".join(lines), ephemeral=True)
 

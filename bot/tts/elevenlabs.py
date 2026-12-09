@@ -25,6 +25,10 @@ class ElevenLabsTTS(TTSProvider):
         model_id: str = "eleven_multilingual_v2",
         output_format: str = "mp3_44100_128",
         timeout: float = 60.0,
+        stability: float = 0.55,
+        similarity_boost: float = 0.8,
+        style: float = 0.1,
+        speed: float = 1.0,
     ) -> None:
         self._api_key = api_key
         self.default_voice_id = default_voice_id
@@ -32,6 +36,13 @@ class ElevenLabsTTS(TTSProvider):
         self.output_format = output_format
         self.file_extension = "mp3" if output_format.startswith("mp3") else "audio"
         self._timeout = timeout
+        self.voice_settings = {
+            "stability": stability,
+            "similarity_boost": similarity_boost,
+            "style": style,
+            "use_speaker_boost": True,
+            "speed": speed,
+        }
         self._session: aiohttp.ClientSession | None = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
@@ -52,7 +63,7 @@ class ElevenLabsTTS(TTSProvider):
         body = {
             "text": text,
             "model_id": self.model_id,
-            "voice_settings": {"stability": 0.45, "similarity_boost": 0.8, "style": 0.15, "use_speaker_boost": True},
+            "voice_settings": self.voice_settings,
         }
         params = {"output_format": self.output_format}
         for attempt in range(1, 4):

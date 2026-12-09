@@ -170,6 +170,7 @@ Voice playback needs the `ffmpeg` program on the server. Run `python scripts/che
 - Check whether FadeHost offers a Python image or egg that includes FFmpeg, or a setting for extra system packages, or ask their support.
 - If you can upload files, a static FFmpeg build (Linux x86-64 "static" binary) can go in the project folder. Set `FFMPEG_PATH` to its full path, and make sure it's executable.
 - Text chat and memory work without FFmpeg. Only voice playback needs it.
+- **Listening** also needs `libopus` (package `libopus0`). Check for it the same way.
 
 ### RAM
 
@@ -253,6 +254,10 @@ Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.exam
 | `AI_SEND_PENALTIES` | `true` | Send anti-repetition penalties |
 | `AI_FREQUENCY_PENALTY` / `AI_PRESENCE_PENALTY` | `0.4` / `0.3` | Anti-repetition strength |
 | `ELEVENLABS_MODEL` | `eleven_multilingual_v2` | `eleven_flash_v2_5` is faster and cheaper |
+| `ELEVENLABS_STABILITY` | `0.55` | 0–1. Higher = steadier, flatter delivery (good for deadpan); lower = more emotional and varied |
+| `ELEVENLABS_SIMILARITY` | `0.8` | 0–1. How closely it sticks to the original voice |
+| `ELEVENLABS_STYLE` | `0.1` | 0–1. Exaggerates the voice's style; keep low (0–0.2) for natural speech |
+| `ELEVENLABS_SPEED` | `1.0` | 0.7–1.2. Speaking speed (0.9 = more relaxed) |
 | `ELEVENLABS_OUTPUT_FORMAT` | `mp3_44100_128` | Audio format requested from ElevenLabs |
 | `TTS_MAX_CHARS` | `1200` | Maximum characters spoken per reply |
 | `TTS_CHUNK_CHARS` | `400` | Long replies are spoken in chunks of this size |
@@ -265,6 +270,13 @@ Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.exam
 | `MEMORY_EXTRACT_EVERY` | `3` | Look for new memories every N messages per person |
 | `USER_COOLDOWN_SECONDS` | `2` | Anti-spam delay per person |
 | `VOICE_IDLE_TIMEOUT_SECONDS` | `1800` | Leave voice after this long with nothing said (`0` = never). Seris always leaves after about a minute alone in the channel |
+| `LISTEN_ENABLED` | `true` | Let Seris hear the allowed user's mic in voice |
+| `LISTEN_USER_IDS` | `889978165055873134` | Whose voice she listens to (everyone else is ignored) |
+| `LISTEN_REQUIRE_NAME` | `false` | Only reply when you say her name |
+| `LISTEN_SILENCE_SECONDS` | `1.0` | Pause length that ends a sentence |
+| `LISTEN_THRESHOLD` | `350` | Mic loudness needed to count as speech |
+| `STT_MODEL` | `scribe_v1` | ElevenLabs speech-to-text model |
+| `STT_LANGUAGE` | *(auto)* | Force a language code, e.g. `en` |
 | `FFMPEG_PATH` | *(auto)* | Full path to `ffmpeg` if it isn't on PATH |
 | `TEMP_AUDIO_DIR` | `/tmp/seris-audio` | Scratch folder for audio (cleaned automatically) |
 | `PERSONALITIES_DIR` | `config/personalities` | Where personality files are loaded from |
@@ -312,7 +324,21 @@ Seris quietly remembers **what happens in every server she's in**, not just mess
 
 Voice and text share **the same conversation history**: things said through `/speak` show up in the text channel's context and the other way round.
 
-> **About listening:** Seris **speaks** in voice channels. She doesn't yet **listen** to people talking (speech-to-text). discord.py has no built-in support for receiving voice audio, and it would need an extra speech-recognition service. For now you talk to her by typing (or with `/speak`) and she answers out loud. The code keeps voice output modular so listening can be added later.
+### Talking to her with your mic (user `889978165055873134` only)
+
+Seris joins voice **undeafened**, so she can hear the channel. For the user(s) in `LISTEN_USER_IDS` (default: only `889978165055873134`), you can just **talk**, with no `/speak` needed:
+
+1. Run `/join` while you're in the voice channel.
+2. Speak normally. When you pause for about a second, she transcribes what you said, replies out loud, and posts the exchange in the text channel where you ran `/join` (`🎙️ you: … / Seris: …`).
+3. Everyone else's audio is ignored and never transcribed or stored.
+
+How it works: [`discord-ext-voice-recv`](https://github.com/imayhaveborkedit/discord-ext-voice-recv) receives the audio. Seris removes Discord's end-to-end voice encryption (DAVE) using discord.py's own session, decodes the Opus audio, detects when you stop talking, and sends the clip to **ElevenLabs Speech-to-Text (Scribe)**. That uses your existing ElevenLabs key, so there's no new account. It costs ElevenLabs credits per minute of your speech.
+
+Settings: `LISTEN_REQUIRE_NAME=true` makes her answer only when you say "Seris", which is useful if you also talk to other people in VC. `LISTEN_SILENCE_SECONDS` sets how long a pause ends your sentence (default 1.0). `LISTEN_THRESHOLD` sets the mic loudness needed to count as speech (raise it if background noise sets her off). `LISTEN_ENABLED=false` turns listening off.
+
+> ⚠️ **Honest status:** listening uses a third-party receive library that's still a pre-release, plus a DAVE decryption step I wrote and tested with simulated packets. I couldn't test it in a real voice channel from here. If she joins and speaks but never reacts to your voice, check `/voice info` (it shows the listening status) and the console logs. Text, `/speak` and spoken replies keep working either way.
+
+**Needs on the host:** the `libopus` audio library (Debian/Ubuntu package `libopus0`; often installed alongside FFmpeg). Without it, listening switches off and she still speaks. `python scripts/check_setup.py` reports it.
 
 ### Chat commands (just type them, no slash)
 
@@ -459,6 +485,8 @@ bot/
   database.py            SQLite connection/thread, schema, transactions, backups, restore
   personality.py         loads config/personalities/*.toml
   voice.py               voice channels: join/leave/queue/playback/idle-leave
+  listen.py              voice receive: DAVE decrypt, Opus decode, end-of-speech detection
+  stt.py                 speech-to-text (ElevenLabs Scribe)
   tts/
     base.py              provider interface + text cleanup/chunking
     elevenlabs.py        ElevenLabs implementation
@@ -490,7 +518,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 48 tests passing:**
+**Tested automatically in this repository (no credentials needed), 57 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
@@ -499,6 +527,8 @@ pytest                      # run the tests
 - A full conversation run (user message → reply → memory extraction → the memory being used in the next prompt) against the fake server
 - ElevenLabs client against a fake server (audio download, voice-not-found error, voice list), speech text clean-up and chunking
 - **FFmpeg → Opus decoding** with the exact audio source used for voice playback
+- Voice connection: joins with `self_deaf=False` / `self_mute=False` using the receive-capable client, and leaving stops playback before disconnecting
+- Listening: user filtering, DAVE decryption (with a simulated session), real Opus decode, end-of-speech detection, noise and blip rejection, WAV conversion, ElevenLabs STT against a fake server, transcript → reply hand-off
 - Chat commands: husband mode limited to its one user and changing the prompt, maintenance on/off permissions, persistence across restarts, and silence during maintenance
 - DMs: ignored for everyone (no AI replies, no chat commands) except the allowed user
 - Server awareness: recording, skipping bots and age-restricted channels, deleting removed messages, diary summaries, expiry, and gossip being limited to the gossip server and DMs with the gossip user
@@ -511,4 +541,5 @@ pytest                      # run the tests
 - Actually logging in to Discord, syncing slash commands and replying in a server
 - Real LiteRouter responses (base URL and model name), and how well your chosen model follows the JSON memory format
 - Real ElevenLabs audio, and joining a real voice channel and playing audio there (including Discord's DAVE voice encryption, handled by discord.py 2.7 and `davey`)
+- **Hearing a real mic in a real voice channel** (receiving and decrypting live DAVE audio, real ElevenLabs transcription)
 - Anything on FadeHost: Python version, GitHub connection, startup settings, whether FFmpeg is available, and **whether your storage path survives restarts and redeploys** (use section 9 to check)

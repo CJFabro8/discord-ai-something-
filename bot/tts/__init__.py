@@ -17,6 +17,10 @@ def create_tts_provider(settings: Settings) -> TTSProvider | None:
         default_voice_id=settings.elevenlabs_voice_id or "",
         model_id=settings.elevenlabs_model,
         output_format=settings.elevenlabs_output_format,
+        stability=settings.elevenlabs_stability,
+        similarity_boost=settings.elevenlabs_similarity,
+        style=settings.elevenlabs_style,
+        speed=settings.elevenlabs_speed,
     )
 
 

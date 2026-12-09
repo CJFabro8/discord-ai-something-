@@ -36,6 +36,15 @@ def _banner(settings: Settings) -> None:
     log.info("Database: %s", settings.database_path)
     if not settings.voice_enabled:
         log.warning("ELEVENLABS_API_KEY / ELEVENLABS_VOICE_ID not set: voice features are disabled")
+    from bot.listen import HAS_VOICE_RECV, _try_load_opus
+
+    if settings.listen_enabled and settings.voice_enabled:
+        if not HAS_VOICE_RECV:
+            log.warning("discord-ext-voice-recv not installed: Seris can speak in voice but not listen")
+        elif not _try_load_opus():
+            log.warning("libopus not found: Seris can speak in voice but not listen (install libopus0)")
+        else:
+            log.info("Voice listening enabled for %d user(s)", len(settings.listen_user_ids))
     if find_ffmpeg() is None:
         log.warning("FFmpeg was not found on PATH: voice playback will not work (see README -> FFmpeg)")
     try:

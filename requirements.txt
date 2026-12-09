@@ -4,3 +4,6 @@
 # discord.py and is used for the LiteRouter and ElevenLabs APIs too.
 discord.py[voice]==2.7.1
 python-dotenv==1.2.4
+# Voice receive (lets Seris hear the allowed user's mic). Pinned exact because
+# the library only publishes pre-releases; it adds a receive-capable VoiceClient.
+discord-ext-voice-recv==0.5.2a179

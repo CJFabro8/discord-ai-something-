@@ -29,6 +29,12 @@ def main() -> int:
         print(f"  ✓ discord.py {discord.__version__} with voice support")
     except ImportError as exc:
         print(f"  ✗ Missing package: {exc.name}. Run: pip install -r requirements.txt"); problems += 1
+    try:
+        from bot.listen import HAS_VOICE_RECV, _try_load_opus
+        print(f"  {'✓' if HAS_VOICE_RECV else '✗'} voice receive library {'installed' if HAS_VOICE_RECV else 'MISSING (listening disabled)'}")
+        print(f"  {'✓' if _try_load_opus() else '✗'} libopus {'found' if _try_load_opus() else 'NOT FOUND (listening disabled)'}")
+    except Exception as exc:
+        print(f"  ✗ listening check failed: {exc}")
     ff = os.environ.get("FFMPEG_PATH") or shutil.which("ffmpeg")
     print(f"  {'✓' if ff else '✗'} FFmpeg {ff or 'NOT FOUND (voice playback will not work)'}")
     try:
