@@ -30,6 +30,7 @@ HELP_TEXT = """**Chat commands** (just type them, no slash)
 `seris help`: this list
 `husband mode on` / `husband mode off` / `husband mode status`: only for my husband
 `seris maintenance on` / `seris maintenance off`: switch me off/on (bot owners only)
+`wake word off` / `wake word on` / `wake word status`: in voice, answer everything you say, or only when you say my name (voice-listening user only)
 
 **Talking to me:** @mention me, reply to one of my messages, or DM me.
 
@@ -38,6 +39,8 @@ HELP_TEXT = """**Chat commands** (just type them, no slash)
 `/voice info|set|reset|list|autospeak|stop`: voice settings
 `/personality list|info|set|reload`: personalities
 `/memory view|add|forget|clear|export|backup`: what I remember about you
+`/voicemessage` `/song` `/sfx`: voice messages, songs, sound effects
+(or just ask me: "send me a voice message", "make a song about…", "make a sound effect of…")
 `/reset`: clear our recent conversation
 `/status`: health and storage info"""
 
@@ -92,6 +95,30 @@ async def handle_text_command(bot: "SerisBot", message: discord.Message) -> bool
             "🔧 maintenance on. i'm switching off. type `seris maintenance off` to bring me back"
             if on
             else "✅ maintenance off. i'm back",
+        )
+        return True
+
+    wake = {
+        "wake word on": True, "wake word off": False, "seris wake word on": True, "seris wake word off": False,
+        "name required on": True, "name required off": False, "seris name required on": True, "seris name required off": False,
+        "wake word status": None, "seris wake word status": None,
+    }
+    if cmd in wake:
+        if user_id not in bot.settings.listen_user_ids:
+            if not bot.maintenance:
+                await _reply(message, "that's not your setting babe")
+            return True
+        if wake[cmd] is None:
+            on = bot.listener.needs_name(user_id)
+            await _reply(message, "in voice you have to say my name first" if on else "in voice i answer everything you say, no name needed")
+            return True
+        on = bool(wake[cmd])
+        bot.listener.name_required_for[user_id] = on
+        await bot.store.set_flag(f"listen_require_name:{user_id}", "1" if on else "0")
+        await _reply(
+            message,
+            "ok. in voice i'll only answer when you say my name" if on
+            else "ok. in voice i'll answer whatever you say, no name needed",
         )
         return True
 

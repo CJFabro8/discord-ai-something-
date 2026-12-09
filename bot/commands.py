@@ -15,6 +15,7 @@ from discord.ext import commands
 
 from bot.ai import AIError
 from bot.chat import SAFE_MENTIONS, split_message
+from bot.media import MediaError, send_voice_message
 from bot.memory import MEMORY_KINDS, scope_for
 from bot.personality import PersonalityError
 from bot.tts import TTSError
@@ -92,7 +93,7 @@ class SerisCommands(commands.Cog):
 
     async def cog_app_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
         original = getattr(error, "original", error)
-        if isinstance(original, (VoiceError, TTSError, AIError, PersonalityError)):
+        if isinstance(original, (VoiceError, TTSError, AIError, PersonalityError, MediaError)):
             msg = str(original)
         elif isinstance(error, app_commands.CheckFailure):
             msg = "You don't have permission to use that here."
@@ -413,6 +414,75 @@ class SerisCommands(commands.Cog):
         embed.add_field(name="You", value=f"I have {mine} memories about you.", inline=False)
         embed.set_footer(text=f"Personality: {personality.key} · Python {platform.python_version()} · discord.py {discord.__version__}")
         await interaction.followup.send(embed=embed, ephemeral=True)
+
+    # ============================================================ creative
+    async def _media_precheck(self, interaction: discord.Interaction, kind: str) -> bool:
+        reason = self.bot.media_unavailable(kind)
+        if reason:
+            await interaction.response.send_message(reason, ephemeral=True)
+            return False
+        wait = self.bot.media_cooldown_left(interaction.user.id, kind)
+        if wait:
+            await interaction.response.send_message(f"give me {wait:.0f}s, still recovering from the last one", ephemeral=True)
+            return False
+        return True
+
+    @app_commands.command(name="voicemessage", description="Get a voice message from Seris.")
+    @app_commands.describe(message="What to say to her (or what you want her to say)")
+    async def voicemessage(self, interaction: discord.Interaction, message: app_commands.Range[str, 1, 1000]) -> None:
+        if not await self._media_precheck(interaction, "voice"):
+            return
+        await interaction.response.defer(thinking=True)
+        clip, _ = await self.bot.make_voice_message(
+            author=interaction.user, guild=interaction.guild, channel_id=interaction.channel_id,
+            text=message, message_id=None,
+        )
+        await interaction.followup.send(f"🎙️ **{interaction.user.display_name}:** {message[:1800]}", allowed_mentions=SAFE_MENTIONS)
+        await send_voice_message(self.bot, interaction.channel_id, clip)
+
+    @app_commands.command(name="song", description="Have Seris make a song.")
+    @app_commands.describe(prompt="Style, mood, topic, lyrics idea…", seconds="Length in seconds")
+    async def song(
+        self, interaction: discord.Interaction, prompt: app_commands.Range[str, 3, 1500],
+        seconds: app_commands.Range[int, 10, 300] | None = None,
+    ) -> None:
+        if not await self._media_precheck(interaction, "song"):
+            return
+        await interaction.response.defer(thinking=True)
+        text = f"{prompt} ({min(seconds, self.bot.settings.music_max_seconds)} seconds)" if seconds else prompt
+        path, caption = await self.bot.make_creation(
+            "song", author=interaction.user, guild=interaction.guild, channel_id=interaction.channel_id,
+            text=text, message_id=None,
+        )
+        try:
+            await interaction.followup.send(
+                f"**{interaction.user.display_name}:** make a song: {prompt[:300]}\n{split_message(caption, 1500)[0]}",
+                file=discord.File(path, filename="seris-song.mp3"), allowed_mentions=SAFE_MENTIONS,
+            )
+        finally:
+            path.unlink(missing_ok=True)
+
+    @app_commands.command(name="sfx", description="Have Seris make a sound effect.")
+    @app_commands.describe(prompt="What it should sound like", seconds="Length (1-22 seconds)")
+    async def sfx(
+        self, interaction: discord.Interaction, prompt: app_commands.Range[str, 3, 500],
+        seconds: app_commands.Range[int, 1, 22] | None = None,
+    ) -> None:
+        if not await self._media_precheck(interaction, "sfx"):
+            return
+        await interaction.response.defer(thinking=True)
+        text = f"{prompt} ({seconds} seconds)" if seconds else prompt
+        path, caption = await self.bot.make_creation(
+            "sfx", author=interaction.user, guild=interaction.guild, channel_id=interaction.channel_id,
+            text=text, message_id=None,
+        )
+        try:
+            await interaction.followup.send(
+                split_message(caption, 1900)[0], file=discord.File(path, filename="seris-sfx.mp3"),
+                allowed_mentions=SAFE_MENTIONS,
+            )
+        finally:
+            path.unlink(missing_ok=True)
 
     # =============================================================== /memory
     memory = app_commands.Group(name="memory", description="See and manage what Seris remembers about you")

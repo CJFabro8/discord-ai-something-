@@ -15,6 +15,15 @@ from bot.chat import SAFE_MENTIONS, ConversationService, message_to_text, split_
 from bot.config import Settings
 from bot.database import Database, rotate_backups
 from bot.listen import VoiceListener
+from bot.media import (
+    ElevenLabsMedia,
+    MediaError,
+    detect_media_request,
+    make_voice_clip,
+    requested_seconds,
+    send_voice_message,
+    temp_path,
+)
 from bot.memory import MemoryStore
 from bot.stt import create_stt_provider
 from bot.observer import Observer, ObserverStore
@@ -88,6 +97,12 @@ class SerisBot(commands.Bot):
             names=tuple({"seris", personalities.get(None).name.lower()}),
         )
         self.listener.on_transcript = self._on_voice_transcript
+        if settings.listen_enabled:
+            from bot import dave_fix
+
+            dave_fix.install()
+        self.media = ElevenLabsMedia(settings.elevenlabs_api_key) if (settings.elevenlabs_api_key and settings.media_enabled) else None
+        self._media_last: dict[int, float] = {}
         self.voice = VoiceManager(
             self,
             create_tts_provider(settings),
@@ -111,6 +126,10 @@ class SerisBot(commands.Bot):
         await self.add_cog(SerisCommands(self))
         self.voice.start()
         self.maintenance = (await self.store.get_flag(MAINTENANCE_FLAG)) == "1"
+        for uid in self.settings.listen_user_ids:
+            value = await self.store.get_flag(f"listen_require_name:{uid}")
+            if value is not None:
+                self.listener.name_required_for[uid] = value == "1"
         if self.maintenance:
             log.warning("Starting in MAINTENANCE mode (type 'seris maintenance off' to enable the bot)")
         try:
@@ -174,6 +193,8 @@ class SerisBot(commands.Bot):
         except Exception:
             log.exception("Error shutting down voice")
         await self.ai.close()
+        if self.media:
+            await self.media.close()
         await super().close()
 
     async def _backup_loop(self) -> None:
@@ -258,6 +279,10 @@ class SerisBot(commands.Bot):
 
         text = message_to_text(message, self.user)
         guild = message.guild
+        kind = detect_media_request(text)
+        if kind is not None:
+            await self._handle_media_message(message, kind, text)
+            return
         speak_aloud = False
         if guild is not None and self.voice.is_active(guild):
             gs = await self.store.guild_settings(guild.id)
@@ -328,6 +353,114 @@ class SerisBot(commands.Bot):
                     await channel.send(part, allowed_mentions=SAFE_MENTIONS)
                 except discord.HTTPException:
                     break
+
+    # ------------------------------------------------------------- media
+    def media_unavailable(self, kind: str) -> str | None:
+        if kind == "voice":
+            if self.voice.tts is None:
+                return "Voice isn't set up (ELEVENLABS_API_KEY / ELEVENLABS_VOICE_ID)."
+            if self.voice.ffmpeg is None:
+                return "FFmpeg isn't installed, so I can't make voice messages."
+            return None
+        if self.media is None:
+            return "Songs and sound effects need ELEVENLABS_API_KEY (and MEDIA_ENABLED=true)."
+        return None
+
+    def media_cooldown_left(self, user_id: int, kind: str) -> float:
+        if kind == "voice" or self.settings.media_cooldown_seconds <= 0 or self.is_owner_id(user_id):
+            return 0.0
+        left = self._media_last.get(user_id, 0.0) + self.settings.media_cooldown_seconds - time.monotonic()
+        return max(0.0, left)
+
+    async def make_voice_message(self, *, author, guild, channel_id: int, text: str, message_id: int | None):
+        """Generate Seris's reply and turn it into a voice-message clip. Returns (clip, reply_text)."""
+        result = await self.conversation.respond(
+            author=author, guild=guild, channel_id=channel_id, text=text, source="voice", voice_mode=True,
+            bot_user_id=self.user.id if self.user else None, message_id=message_id,
+            extra_instruction="Your reply will be sent as a Discord voice message in your voice. Just say it "
+            "naturally (no markdown, emoji or stage directions). If they asked you to say something specific, say it.",
+        )
+        gs = await self.store.guild_settings(guild.id if guild else None)
+        voice_id = gs.get("voice_id") or result.personality.voice_id
+        from bot.tts import clean_for_speech, limit_text
+
+        spoken, _ = limit_text(clean_for_speech(result.text), self.settings.tts_max_chars)
+        mp3 = temp_path(self.settings.temp_audio_dir, "mp3")
+        try:
+            assert self.voice.tts is not None
+            await self.voice.tts.synthesize(spoken or "…", mp3, voice_id)
+            clip = await make_voice_clip(self.voice.ffmpeg or "ffmpeg", mp3)
+        finally:
+            mp3.unlink(missing_ok=True)
+        return clip, result.text
+
+    async def make_creation(self, kind: str, *, author, guild, channel_id: int, text: str, message_id: int | None):
+        """Make a song or sound effect. Returns (path, caption). Caller deletes the file."""
+        assert self.media is not None
+        self._media_last[author.id] = time.monotonic()
+        out = temp_path(self.settings.temp_audio_dir, "mp3")
+        if kind == "song":
+            seconds = requested_seconds(text, self.settings.music_default_seconds, 10, self.settings.music_max_seconds)
+            await self.media.song(text, seconds, out)
+            what = f"a {seconds}-second song"
+        else:
+            seconds = requested_seconds(text, 0, 1, 22) or None
+            await self.media.sound_effect(text, seconds, out)
+            what = "a sound effect"
+        try:
+            result = await self.conversation.respond(
+                author=author, guild=guild, channel_id=channel_id, text=text,
+                bot_user_id=self.user.id if self.user else None, message_id=message_id,
+                extra_instruction=f"You just made them {what} based on their request; it's attached to your reply. "
+                "Write a short in-character caption (1-2 lines). Don't write out lyrics or describe it at length.",
+            )
+            caption = result.text
+        except AIError:
+            caption = "🎵 here." if kind == "song" else "🔊 here."
+        return out, caption
+
+    async def _handle_media_message(self, message: discord.Message, kind: str, text: str) -> None:
+        reason = self.media_unavailable(kind)
+        if reason:
+            await self._safe_reply(message, f"*{reason}*")
+            return
+        wait = self.media_cooldown_left(message.author.id, kind)
+        if wait:
+            await self._safe_reply(message, f"*give me {wait:.0f}s, still recovering from the last one*")
+            return
+        try:
+            async with message.channel.typing():
+                if kind == "voice":
+                    clip, _ = await self.make_voice_message(
+                        author=message.author, guild=message.guild, channel_id=message.channel.id,
+                        text=text, message_id=message.id,
+                    )
+                    await send_voice_message(self, message.channel.id, clip, reply_to=message.id)
+                    return
+                try:
+                    await message.add_reaction("🎵" if kind == "song" else "🔊")
+                except discord.HTTPException:
+                    pass
+                path, caption = await self.make_creation(
+                    kind, author=message.author, guild=message.guild, channel_id=message.channel.id,
+                    text=text, message_id=message.id,
+                )
+            try:
+                name = "seris-song.mp3" if kind == "song" else "seris-sfx.mp3"
+                await message.reply(
+                    split_message(caption)[0], file=discord.File(path, filename=name),
+                    mention_author=False, allowed_mentions=SAFE_MENTIONS,
+                )
+            finally:
+                path.unlink(missing_ok=True)
+        except (MediaError, AIError) as exc:
+            await self._safe_reply(message, f"*{exc}*")
+        except discord.HTTPException as exc:
+            log.warning("Couldn't send media: %s", exc)
+            await self._safe_reply(message, "*Couldn't upload that (it may be too large for this server).*")
+        except Exception:
+            log.exception("Media generation failed")
+            await self._safe_reply(message, "*Something went wrong making that.*")
 
     async def _send_reply(self, message: discord.Message, text: str) -> None:
         parts = split_message(text)

@@ -141,3 +141,14 @@ async def test_dms_ignored_except_allowed_user(bot):
     await bot.on_message(dm(HUSBAND, "hey seris"))
     assert len(calls) == 1 and calls[0]["guild"] is None  # allowed user still gets DMs
     assert bot.dm_allowed(HUSBAND) and not bot.dm_allowed(STRANGER)
+
+
+async def test_wake_word_toggle(bot):
+    m = FakeMessage(STRANGER, "wake word on")
+    assert await handle_text_command(bot, m) and "not your setting" in m.replies[0]
+    assert not bot.listener.needs_name(HUSBAND)  # off by default
+    await handle_text_command(bot, FakeMessage(HUSBAND, "Wake word on"))
+    assert bot.listener.needs_name(HUSBAND) and await bot.store.get_flag(f"listen_require_name:{HUSBAND}") == "1"
+    assert not bot.listener.accept("what's up", HUSBAND) and bot.listener.accept("seris what's up", HUSBAND)
+    await handle_text_command(bot, FakeMessage(HUSBAND, "wake word off"))
+    assert bot.listener.accept("what's up", HUSBAND)

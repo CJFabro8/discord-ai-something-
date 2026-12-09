@@ -127,6 +127,7 @@ class ConversationService:
         voice_mode: bool = False,
         bot_user_id: int | None = None,
         message_id: int | None = None,
+        extra_instruction: str | None = None,
     ) -> ReplyResult:
         is_dm = guild is None
         scope = scope_for(channel_id, author.id, is_dm)
@@ -165,6 +166,8 @@ class ConversationService:
                 personality, speaker, history, location=location, voice_mode=voice_mode, bot_user_id=bot_user_id,
                 server_context=server_context, gossip_allowed=gossip,
             )
+            if extra_instruction:
+                messages.append({"role": "system", "content": extra_instruction})
             temperature = personality.temperature
             reply = await self.ai.chat(messages, temperature=temperature)
             reply = clean_reply(reply, personality.name)
