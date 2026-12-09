@@ -67,4 +67,9 @@ def setup_logging(level: str = "INFO", secrets: list[str] | None = None) -> Reda
     # discord.py is chatty at DEBUG; keep its gateway noise down.
     logging.getLogger("discord").setLevel(max(root.level, logging.INFO))
     logging.getLogger("discord.gateway").setLevel(logging.WARNING)
+    # The voice-receive library logs every routine RTCP status packet (~1/sec) at INFO.
+    for noisy in ("discord.ext.voice_recv.reader", "discord.ext.voice_recv.router",
+                  "discord.ext.voice_recv.gateway", "discord.ext.voice_recv.voice_client",
+                  "discord.ext.voice_recv.opus"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     return _filter

@@ -161,31 +161,61 @@ if HAS_VOICE_RECV:
             self.collector = collector
             self._decoders: dict[int, discord.opus.Decoder] = {}
             self._errors = 0
+            self._announced: set[int] = set()
+            self.stats: dict[str, int] = dict.fromkeys(
+                ("packets", "unknown_user", "other_users", "silence", "yours", "dave_failed", "decode_failed", "decoded", "loud"), 0
+            )
 
         def wants_opus(self) -> bool:
             return True  # we decrypt (DAVE) before decoding, so take the raw packets
 
         def write(self, user, data) -> None:  # runs on the receive thread
-            if user is None or user.id not in self.allowed:
-                return
+            stats = self.stats
+            stats["packets"] += 1
             packet = getattr(data, "packet", None)
+            user_id = getattr(user, "id", None)
+            if user_id is None and packet is not None:
+                # Member not resolved yet (e.g. not in cache): map the RTP stream ID ourselves.
+                vc = self.voice_client
+                getter = getattr(vc, "_get_id_from_ssrc", None)
+                user_id = getter(getattr(packet, "ssrc", None)) if getter else None
+            if user_id is None:
+                stats["unknown_user"] += 1
+                return
+            if user_id not in self.allowed:
+                stats["other_users"] += 1
+                return
             opus = getattr(data, "opus", None)
             if not packet or not opus or opus == OPUS_SILENCE:
+                stats["silence"] += 1
                 return
+            stats["yours"] += 1
             try:
-                opus = self._dave_decrypt(user.id, opus)
-                if opus is None:
+                decrypted = self._dave_decrypt(user_id, opus)
+                if decrypted is None:
+                    stats["dave_failed"] += 1
                     return
-                decoder = self._decoders.get(user.id)
+                decoder = self._decoders.get(user_id)
                 if decoder is None:
-                    decoder = self._decoders[user.id] = discord.opus.Decoder()
-                pcm = decoder.decode(opus, fec=False)
+                    decoder = self._decoders[user_id] = discord.opus.Decoder()
+                pcm = decoder.decode(decrypted, fec=False)
             except Exception as exc:
+                stats["decode_failed"] += 1
                 self._errors += 1
                 if self._errors in (1, 50, 500):
                     log.warning("Couldn't decode received voice audio (%s errors so far): %s", self._errors, exc)
                 return
-            self.collector.add(user.id, pcm)
+            stats["decoded"] += 1
+            if frame_loudness(pcm) >= self.collector.threshold:
+                stats["loud"] += 1
+            if user_id not in self._announced:
+                self._announced.add(user_id)
+                log.info("Receiving mic audio from user %s (DAVE %s)", user_id, "on" if self._dave_ready() else "off")
+            self.collector.add(user_id, pcm)
+
+        def _dave_ready(self) -> bool:
+            session = getattr(getattr(self.voice_client, "_connection", None), "dave_session", None)
+            return bool(session is not None and getattr(session, "ready", False))
 
         def _dave_decrypt(self, user_id: int, opus: bytes) -> bytes | None:
             vc = self.voice_client
@@ -195,9 +225,13 @@ if HAS_VOICE_RECV:
                 return opus  # channel isn't using E2EE right now
             try:
                 return session.decrypt(user_id, davey.MediaType.audio, opus)
-            except Exception:
+            except Exception as exc:
                 # During E2EE transitions Discord may briefly send unencrypted frames.
-                return opus if _looks_like_plain_opus(opus) else None
+                if _looks_like_plain_opus(opus):
+                    return opus
+                if self.stats["dave_failed"] in (0, 100, 1000):
+                    log.warning("DAVE decryption failed for user %s: %s", user_id, exc)
+                return None
 
         def cleanup(self) -> None:
             self._decoders.clear()
@@ -258,16 +292,21 @@ class VoiceListener:
 
     def attach(self, guild: discord.Guild, vc: discord.VoiceClient) -> bool:
         """Start listening on a fresh connection. Returns True if listening started."""
-        if not self.available or not HAS_VOICE_RECV or not isinstance(vc, voice_recv.VoiceRecvClient):
+        if not self.available:
+            log.warning("Not listening in guild %s: %s", guild.id, self.unavailable_reason())
+            return False
+        if not isinstance(vc, voice_recv.VoiceRecvClient):
+            log.warning("Not listening in guild %s: connected with a non-receiving voice client (%s)", guild.id, type(vc).__name__)
             return False
         self.detach(guild.id, vc)
         collector = UtteranceCollector(**self._collector_args)
+        sink = ListenSink(self.allowed, collector)
         try:
-            vc.listen(ListenSink(self.allowed, collector))
+            vc.listen(sink)
         except Exception:
             log.exception("Couldn't start listening in guild %s", guild.id)
             return False
-        task = asyncio.create_task(self._watch(guild, collector))
+        task = asyncio.create_task(self._watch(guild, collector, sink))
         self._sessions[guild.id] = (collector, task)
         log.info("Listening for %d user(s) in guild %s", len(self.allowed), guild.id)
         return True
@@ -287,11 +326,26 @@ class VoiceListener:
     def is_listening(self, guild_id: int) -> bool:
         return guild_id in self._sessions
 
-    async def _watch(self, guild: discord.Guild, collector: UtteranceCollector) -> None:
+    async def _watch(self, guild: discord.Guild, collector: UtteranceCollector, sink=None) -> None:
+        last_report = time.monotonic()
+        last_stats: dict[str, int] = {}
         while True:
             await asyncio.sleep(0.15)
             for user_id, pcm in collector.pop_finished():
                 asyncio.create_task(self._handle(guild, user_id, pcm))
+            now = time.monotonic()
+            if sink is not None and now - last_report >= 10:
+                last_report = now
+                stats = dict(sink.stats)
+                if stats != last_stats:
+                    last_stats = stats
+                    log.info(
+                        "Voice receive (guild %s): packets=%d yours=%d decoded=%d loud=%d | other_users=%d "
+                        "unknown_user=%d silence=%d dave_failed=%d decode_failed=%d",
+                        guild.id, stats["packets"], stats["yours"], stats["decoded"], stats["loud"],
+                        stats["other_users"], stats["unknown_user"], stats["silence"],
+                        stats["dave_failed"], stats["decode_failed"],
+                    )
 
     async def _handle(self, guild: discord.Guild, user_id: int, pcm: bytes) -> None:
         lock = self._locks.setdefault(guild.id, asyncio.Lock())
@@ -307,10 +361,18 @@ class VoiceListener:
                 log.exception("Speech-to-text crashed")
                 return
             text = text.strip()
+            log.info("Transcribed %.1fs of speech from %s: %d chars", len(pcm) / (SAMPLE_RATE * CHANNELS * SAMPLE_WIDTH), user_id, len(text))
             if not self.accept(text):
+                log.info("Ignored transcript (empty, noise, or name not said)")
                 return
             member = guild.get_member(user_id)
-            if member is None or self.on_transcript is None:
+            if member is None:
+                try:
+                    member = await guild.fetch_member(user_id)
+                except Exception:
+                    log.warning("Heard user %s but couldn't look them up in the server", user_id)
+                    return
+            if self.on_transcript is None:
                 return
             log.info("Heard %s in guild %s (%d chars)", user_id, guild.id, len(text))
             try:
