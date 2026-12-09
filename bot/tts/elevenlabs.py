@@ -57,12 +57,12 @@ class ElevenLabsTTS(TTSProvider):
         if self._session and not self._session.closed:
             await self._session.close()
 
-    async def synthesize(self, text: str, out_path: Path, voice_id: str | None = None) -> Path:
+    async def synthesize(self, text: str, out_path: Path, voice_id: str | None = None, model_id: str | None = None) -> Path:
         voice = voice_id or self.default_voice_id
         url = f"{API_ROOT}/text-to-speech/{voice}/stream"
         body = {
             "text": text,
-            "model_id": self.model_id,
+            "model_id": model_id or self.model_id,
             "voice_settings": self.voice_settings,
         }
         params = {"output_format": self.output_format}

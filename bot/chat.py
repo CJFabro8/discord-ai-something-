@@ -130,6 +130,8 @@ class ConversationService:
         extra_instruction: str | None = None,
         images: list[str] | None = None,
         record: bool = True,
+        on_sentence=None,
+        max_tokens: int | None = None,
     ) -> ReplyResult:
         is_dm = guild is None
         scope = scope_for(channel_id, author.id, is_dm)
@@ -175,19 +177,31 @@ class ConversationService:
             if extra_instruction:
                 messages.append({"role": "system", "content": extra_instruction})
             temperature = personality.temperature
+            streamer = SentenceStream(personality.name) if on_sentence is not None else None
+
+            async def _on_delta(piece: str) -> None:
+                assert streamer is not None
+                for sentence in streamer.feed(piece):
+                    await _safe_call(on_sentence, sentence)
+
+            opts = {"temperature": temperature, "max_tokens": max_tokens, "on_delta": _on_delta if streamer else None}
             if images:
                 vision_messages = attach_images(messages, images)
                 try:
-                    reply = await self.ai.chat(vision_messages, temperature=temperature, model=self.settings.vision_model)
+                    reply = await self.ai.chat(vision_messages, model=self.settings.vision_model, **opts)
                 except AIVisionUnsupported:
                     log.warning("Model %s rejected images; answering without them", self.settings.vision_model)
                     messages.append({"role": "system", "content": "They shared an image, but you can't see images "
                                      "right now. Say so briefly in character if it matters."})
-                    reply = await self.ai.chat(messages, temperature=temperature)
+                    reply = await self.ai.chat(messages, **opts)
             else:
-                reply = await self.ai.chat(messages, temperature=temperature)
+                reply = await self.ai.chat(messages, **opts)
+            if streamer is not None:
+                tail = streamer.flush()
+                if tail:
+                    await _safe_call(on_sentence, tail)
             reply = clean_reply(reply, personality.name)
-            if is_repetitive(reply, history):
+            if streamer is None and is_repetitive(reply, history):
                 log.info("Reply looked repetitive; regenerating")
                 messages.append(
                     {
@@ -222,6 +236,69 @@ class ConversationService:
             content=reply,
             source="voice" if voice_mode else "text",
         )
+
+
+async def _safe_call(fn, *args) -> None:
+    try:
+        await fn(*args)
+    except Exception:
+        log.exception("Streaming callback failed")
+
+
+_SENTENCE_END = re.compile(r"[.!?…]+[\"')\]]*(?=\s)|\n+")
+
+
+class SentenceStream:
+    """Turns streamed text into speakable sentences as soon as each one is complete.
+
+    The first sentence is released as early as possible (lowest latency); later
+    ones are grouped to at least ~60 characters so speech doesn't sound choppy.
+    Hidden <think>...</think> reasoning and a leading "Name:" are removed.
+    """
+
+    def __init__(self, name: str, first_min: int = 6, later_min: int = 40) -> None:
+        self.name = name
+        self.first_min = first_min
+        self.later_min = later_min
+        self._raw = ""
+        self._pos = 0
+        self._sent_any = False
+        self._prefix_known = False
+
+    def _clean(self) -> str:
+        text = re.sub(r"<think>.*?</think>", "", self._raw, flags=re.DOTALL | re.IGNORECASE)
+        lower = text.lower()
+        if "<think>" in lower:
+            text = text[: lower.index("<think>")]  # still inside hidden reasoning
+        return re.sub(rf"^\s*\[?{re.escape(self.name)}\]?\s*:\s*", "", text, flags=re.IGNORECASE)
+
+    def feed(self, piece: str) -> list[str]:
+        self._raw += piece
+        text = self._clean()
+        if not self._prefix_known:
+            # Wait until we can tell whether the model started with "Name:".
+            if len(text.lstrip()) < len(self.name) + 3:
+                return []
+            self._prefix_known = True
+        out: list[str] = []
+        while True:
+            pending = text[self._pos:]
+            minimum = self.later_min if self._sent_any else self.first_min
+            cut = next((m.end() for m in _SENTENCE_END.finditer(pending) if m.end() >= minimum), None)
+            if cut is None:
+                break
+            sentence = pending[:cut].strip()
+            self._pos += cut
+            if sentence:
+                out.append(sentence)
+                self._sent_any = True
+        return out
+
+    def flush(self) -> str:
+        text = self._clean()
+        tail = text[self._pos:].strip()
+        self._pos = len(text)
+        return tail
 
 
 def attach_images(messages: list[dict], images: list[str]) -> list[dict]:

@@ -21,8 +21,10 @@ class TTSProvider(abc.ABC):
     file_extension: str = "mp3"
 
     @abc.abstractmethod
-    async def synthesize(self, text: str, out_path: Path, voice_id: str | None = None) -> Path:
-        """Render ``text`` to an audio file at ``out_path`` and return the path."""
+    async def synthesize(self, text: str, out_path: Path, voice_id: str | None = None, model_id: str | None = None) -> Path:
+        """Render ``text`` to an audio file at ``out_path`` and return the path.
+
+        ``model_id`` optionally overrides the provider's default model (e.g. a faster one for live calls)."""
 
     async def list_voices(self) -> list[tuple[str, str]]:
         """Return (voice_id, label) pairs, if the provider supports listing."""

@@ -132,6 +132,9 @@ class Settings:
     listen_user_ids: frozenset[int]
     listen_require_name: bool
     listen_silence_seconds: float
+    voice_tts_model: str
+    voice_max_tokens: int
+    voice_streaming: bool
     listen_threshold: int
     stt_model: str
     stt_language: str | None
@@ -263,7 +266,10 @@ def load_settings(load_dotenv_file: bool = True) -> Settings:
         media_cooldown_seconds=_float("MEDIA_COOLDOWN_SECONDS", 30.0, 0.0, 3600.0),
         listen_user_ids=_id_list("LISTEN_USER_IDS", DEFAULT_HUSBAND_ID),
         listen_require_name=_bool("LISTEN_REQUIRE_NAME", False),
-        listen_silence_seconds=_float("LISTEN_SILENCE_SECONDS", 1.0, 0.3, 5.0),
+        listen_silence_seconds=_float("LISTEN_SILENCE_SECONDS", 0.7, 0.3, 5.0),
+        voice_tts_model=_get("VOICE_TTS_MODEL", "eleven_flash_v2_5"),
+        voice_max_tokens=_int("VOICE_MAX_TOKENS", 220, 30, 4000),
+        voice_streaming=_bool("VOICE_STREAMING", True),
         listen_threshold=_int("LISTEN_THRESHOLD", 350, 0, 10000),
         stt_model=_get("STT_MODEL", "scribe_v1"),
         stt_language=(None if (_get("STT_LANGUAGE", "en") or "").lower() in ("auto", "") else _get("STT_LANGUAGE", "en")),

@@ -273,7 +273,10 @@ Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.exam
 | `LISTEN_ENABLED` | `true` | Let Seris hear the allowed user's mic in voice |
 | `LISTEN_USER_IDS` | `889978165055873134` | Whose voice she listens to (everyone else is ignored) |
 | `LISTEN_REQUIRE_NAME` | `false` | Only reply when you say her name |
-| `LISTEN_SILENCE_SECONDS` | `1.0` | Pause length that ends a sentence |
+| `LISTEN_SILENCE_SECONDS` | `0.7` | Pause length that ends a sentence (lower = faster replies) |
+| `VOICE_STREAMING` | `true` | Start speaking the first sentence before the whole reply is written |
+| `VOICE_TTS_MODEL` | `eleven_flash_v2_5` | ElevenLabs model for speech in calls (fastest) |
+| `VOICE_MAX_TOKENS` | `220` | Maximum reply length in calls |
 | `LISTEN_THRESHOLD` | `350` | Mic loudness needed to count as speech |
 | `STT_MODEL` | `scribe_v1` | ElevenLabs speech-to-text model |
 | `STT_LANGUAGE` | `en` | Voice transcription language (`auto` to detect) |
@@ -377,6 +380,16 @@ Seris joins voice **undeafened**, so she can hear the channel. For the user(s) i
 1. Run `/join` while you're in the voice channel.
 2. Speak normally. When you pause for about a second, she transcribes what you said, replies out loud, and posts the exchange in the text channel where you ran `/join` (`🎙️ you: … / Seris: …`).
 3. Everyone else's audio is ignored and never transcribed or stored.
+
+**Speed:** call replies are tuned for low latency:
+- She treats a **0.7 second** pause as the end of your sentence (`LISTEN_SILENCE_SECONDS`).
+- The AI reply is **streamed**: she starts speaking the **first sentence while the rest is still being written** (`VOICE_STREAMING`).
+- Call replies are capped at a shorter length (`VOICE_MAX_TOKENS`, default 220).
+- Call speech uses ElevenLabs' fastest model, **Flash v2.5** (`VOICE_TTS_MODEL`). Voice messages keep the higher-quality `ELEVENLABS_MODEL`.
+- Your screen snapshot is only included when you seem to be asking about it ("look at this", "what do you think").
+- The console logs `Voice reply: first audio queued after X s` so you can see the timing.
+
+If she cuts you off mid-thought, raise `LISTEN_SILENCE_SECONDS` to `1.0`. If you prefer her richer voice in calls over speed, set `VOICE_TTS_MODEL=eleven_multilingual_v2`.
 
 **Encryption fix:** discord.py 2.7.1 joins Discord's end-to-end voice encryption (DAVE) group but never activates the decryption keys. Its own code notes "the session should be signaled too". `bot/dave_fix.py` adds that missing step, so Seris can decrypt your mic audio.
 
@@ -572,7 +585,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 81 tests passing:**
+**Tested automatically in this repository (no credentials needed), 86 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
@@ -581,6 +594,7 @@ pytest                      # run the tests
 - A full conversation run (user message → reply → memory extraction → the memory being used in the next prompt) against the fake server
 - ElevenLabs client against a fake server (audio download, voice-not-found error, voice list), speech text clean-up and chunking
 - **FFmpeg → Opus decoding** with the exact audio source used for voice playback
+- Fast voice: streamed AI replies split into sentences (first one released early, hidden reasoning removed), short first speech chunk, and streamed replies still saved to history
 - Vision: images reaching the vision model as content parts, falling back when a model can't read images, screen-frame rules (owner only, freshness, rate limit), unrecorded screen turns, the screen-watch script's change detection and upload format, and the English reply rule
 - Media: request detection, song-length parsing, voice-message Ogg/Opus encoding, duration and waveform, the exact voice-message API payload, and ElevenLabs Music/Sound Effects (including plan and content-rule errors) against a fake server
 - Voice connection: joins with `self_deaf=False` / `self_mute=False` using the receive-capable client, and leaving stops playback before disconnecting

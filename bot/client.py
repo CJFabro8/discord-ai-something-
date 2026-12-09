@@ -25,7 +25,7 @@ from bot.media import (
     temp_path,
 )
 from bot.memory import MemoryStore
-from bot.vision import ScreenFrame, ScreenWatch, attachment_data_url, image_attachments
+from bot.vision import ScreenFrame, ScreenWatch, attachment_data_url, image_attachments, mentions_screen
 from bot.stt import create_stt_provider
 from bot.observer import Observer, ObserverStore
 from bot.personality import PersonalityManager
@@ -327,7 +327,7 @@ class SerisBot(commands.Bot):
             gs = await self.store.guild_settings(guild.id)
             voice_id = gs.get("voice_id") or result.personality.voice_id
             try:
-                await self.voice.speak(guild, result.text, voice_id=voice_id)
+                await self.voice.speak(guild, result.text, voice_id=voice_id, model=self.settings.voice_tts_model)
             except VoiceError as exc:
                 log.info("Not speaking reply: %s", exc)
 
@@ -343,6 +343,22 @@ class SerisBot(commands.Bot):
             return
         channel_id = self.voice.linked_text_channel(guild.id)
         channel = self.get_channel(channel_id) if channel_id else None
+        started = time.monotonic()
+        gs = await self.store.guild_settings(guild.id)
+        personality = await self.conversation.personality_for(guild.id)
+        voice_id = gs.get("voice_id") or personality.voice_id
+        first_spoken: list[float] = []
+
+        async def speak_sentence(sentence: str) -> None:
+            # Called as soon as each sentence is generated, so she starts talking before the reply is finished.
+            if not first_spoken:
+                first_spoken.append(time.monotonic() - started)
+            try:
+                await self.voice.speak(guild, sentence, voice_id=voice_id, model=self.settings.voice_tts_model)
+            except VoiceError as exc:
+                log.info("Couldn't speak voice reply: %s", exc)
+
+        streaming = self.settings.voice_streaming
         result = await self.conversation.respond(
             author=member,
             guild=guild,
@@ -351,13 +367,16 @@ class SerisBot(commands.Bot):
             source="voice",
             voice_mode=True,
             bot_user_id=self.user.id if self.user else None,
-            images=self._screen_images(guild.id, member.id),
+            images=self._screen_images(guild.id, member.id) if mentions_screen(text) else None,
+            on_sentence=speak_sentence if streaming else None,
+            max_tokens=self.settings.voice_max_tokens,
         )
-        gs = await self.store.guild_settings(guild.id)
-        try:
-            await self.voice.speak(guild, result.text, voice_id=gs.get("voice_id") or result.personality.voice_id)
-        except VoiceError as exc:
-            log.info("Couldn't speak voice reply: %s", exc)
+        if not streaming:
+            await speak_sentence(result.text)
+        log.info(
+            "Voice reply: first audio queued after %.1fs, full reply after %.1fs",
+            first_spoken[0] if first_spoken else -1, time.monotonic() - started,
+        )
         if isinstance(channel, discord.abc.Messageable):
             transcript = f"🎙️ **{member.display_name}:** {text}\n**{result.personality.name}:** {result.text}"
             for part in split_message(transcript):

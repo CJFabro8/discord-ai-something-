@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 import time
 from dataclasses import dataclass
 
@@ -78,6 +79,18 @@ async def attachment_data_url(att: discord.Attachment, session: aiohttp.ClientSe
         log.warning("Image %s too large after resizing (%d bytes)", att.filename, len(data))
         return None
     return f"data:{mime};base64,{base64.b64encode(data).decode()}"
+
+
+_SCREEN_WORDS = re.compile(
+    r"\b(screen|this|that|look|looking|see|seeing|watch|watching|here|what do you think|thoughts|rate|opinion|"
+    r"how does|does it look|what is|what's|whats|read|help me|my game|my code|stream)\b",
+    re.IGNORECASE,
+)
+
+
+def mentions_screen(text: str) -> bool:
+    """Only attach the (slow-to-process) screen frame to voice turns that seem to refer to it."""
+    return bool(_SCREEN_WORDS.search(text))
 
 
 @dataclass

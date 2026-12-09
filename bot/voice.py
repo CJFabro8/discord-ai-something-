@@ -40,6 +40,7 @@ def find_ffmpeg() -> str | None:
 class SpeechJob:
     text: str
     voice_id: str | None
+    model: str | None = None
     done: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
 
 
@@ -47,7 +48,7 @@ class SpeechJob:
 class GuildVoiceState:
     guild_id: int
     text_channel_id: int | None
-    queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=10))
+    queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=40))
     worker: asyncio.Task | None = None
     last_activity: float = field(default_factory=time.monotonic)
     alone_since: float | None = None
@@ -233,7 +234,9 @@ class VoiceManager:
             await self.listener.close()
 
     # -------------------------------------------------------------- speaking
-    async def speak(self, guild: discord.Guild, text: str, voice_id: str | None = None, wait: bool = False) -> bool:
+    async def speak(
+        self, guild: discord.Guild, text: str, voice_id: str | None = None, wait: bool = False, model: str | None = None
+    ) -> bool:
         """Queue text to be spoken. Returns True if the text was truncated for length."""
         state = self._states.get(guild.id)
         if state is None or self.voice_client(guild) is None:
@@ -242,7 +245,7 @@ class VoiceManager:
         if not cleaned:
             raise VoiceError("There's nothing speakable in that message.")
         cleaned, truncated = limit_text(cleaned, self.max_chars)
-        job = SpeechJob(text=cleaned, voice_id=voice_id)
+        job = SpeechJob(text=cleaned, voice_id=voice_id, model=model)
         try:
             state.queue.put_nowait(job)
         except asyncio.QueueFull as exc:
@@ -268,12 +271,12 @@ class VoiceManager:
                 job.done.set_exception(exc)
                 job.done.exception()  # mark retrieved
 
-    async def _synthesize(self, text: str, voice_id: str | None) -> Path:
+    async def _synthesize(self, text: str, voice_id: str | None, model: str | None = None) -> Path:
         assert self.tts is not None
         path = self.temp_dir / f"seris-{uuid.uuid4().hex}.{self.tts.file_extension}"
         async with self._tts_semaphore:
             try:
-                return await self.tts.synthesize(text, path, voice_id)
+                return await self.tts.synthesize(text, path, voice_id, model)
             except BaseException:
                 _unlink(path)
                 raise
@@ -315,15 +318,15 @@ class VoiceManager:
                 pass
 
     async def _play_job(self, guild_id: int, job: SpeechJob) -> None:
-        chunks = chunk_text(job.text, self.chunk_chars)
+        chunks = speech_chunks(job.text, self.chunk_chars)
         if not chunks:
             return
-        next_task: asyncio.Task | None = asyncio.create_task(self._synthesize(chunks[0], job.voice_id))
+        next_task: asyncio.Task | None = asyncio.create_task(self._synthesize(chunks[0], job.voice_id, job.model))
         try:
             for i in range(len(chunks)):
                 assert next_task is not None
                 path = await next_task
-                next_task = asyncio.create_task(self._synthesize(chunks[i + 1], job.voice_id)) if i + 1 < len(chunks) else None
+                next_task = asyncio.create_task(self._synthesize(chunks[i + 1], job.voice_id, job.model)) if i + 1 < len(chunks) else None
                 try:
                     await self._play_file(guild_id, path)
                 finally:
@@ -418,6 +421,24 @@ class VoiceManager:
                     if vc and not vc.is_playing():
                         log.info("Leaving voice in guild %s after %ss idle", guild_id, self.idle_timeout)
                         await self.leave(guild)
+
+
+def speech_chunks(text: str, chunk_chars: int, first_chars: int = 160) -> list[str]:
+    """Split text for TTS with a short first chunk (speech starts sooner) and fuller later chunks."""
+    small = chunk_text(text, min(first_chars, chunk_chars))
+    if not small:
+        return []
+    chunks = [small[0]]
+    current = ""
+    for piece in small[1:]:
+        if current and len(current) + 1 + len(piece) > chunk_chars:
+            chunks.append(current)
+            current = piece
+        else:
+            current = f"{current} {piece}".strip()
+    if current:
+        chunks.append(current)
+    return chunks
 
 
 def _unlink(path: Path | None) -> None:
