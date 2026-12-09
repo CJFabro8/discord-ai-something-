@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import discord
 
-from bot.ai import AIError, LiteRouterClient, MemoryExtractor, SpeakerContext, build_messages, is_repetitive
+from bot.ai import AIError, AIVisionUnsupported, LiteRouterClient, MemoryExtractor, SpeakerContext, build_messages, is_repetitive
 from bot.config import Settings
 from bot.memory import MemoryStore, scope_for
 from bot.personality import Personality, PersonalityManager
@@ -128,6 +128,8 @@ class ConversationService:
         bot_user_id: int | None = None,
         message_id: int | None = None,
         extra_instruction: str | None = None,
+        images: list[str] | None = None,
+        record: bool = True,
     ) -> ReplyResult:
         is_dm = guild is None
         scope = scope_for(channel_id, author.id, is_dm)
@@ -135,17 +137,18 @@ class ConversationService:
         personality = await self.personality_for(guild.id if guild else None)
 
         async with self._lock(scope):
-            user_row = await self.store.touch_user(author.id, display_name)
-            await self.store.add_message(
-                scope=scope,
-                guild_id=guild.id if guild else None,
-                channel_id=channel_id,
-                user_id=author.id,
-                role="user",
-                author_name=display_name,
-                content=text,
-                source=source,
-            )
+            user_row = await self.store.touch_user(author.id, display_name, count_message=record)
+            if record:
+                await self.store.add_message(
+                    scope=scope,
+                    guild_id=guild.id if guild else None,
+                    channel_id=channel_id,
+                    user_id=author.id,
+                    role="user",
+                    author_name=display_name,
+                    content=text,
+                    source=source,
+                )
             history = await self.store.recent_history(scope, self.settings.history_messages, self.settings.history_char_budget)
             recent_user = [h.content for h in history if h.user_id == author.id][-3:]
             query = " ".join(recent_user + [text])
@@ -165,11 +168,24 @@ class ConversationService:
             messages = build_messages(
                 personality, speaker, history, location=location, voice_mode=voice_mode, bot_user_id=bot_user_id,
                 server_context=server_context, gossip_allowed=gossip,
+                reply_language=self.settings.reply_language,
             )
+            if not record:
+                messages.append({"role": "user", "content": f"[{display_name}]: {text}"})
             if extra_instruction:
                 messages.append({"role": "system", "content": extra_instruction})
             temperature = personality.temperature
-            reply = await self.ai.chat(messages, temperature=temperature)
+            if images:
+                vision_messages = attach_images(messages, images)
+                try:
+                    reply = await self.ai.chat(vision_messages, temperature=temperature, model=self.settings.vision_model)
+                except AIVisionUnsupported:
+                    log.warning("Model %s rejected images; answering without them", self.settings.vision_model)
+                    messages.append({"role": "system", "content": "They shared an image, but you can't see images "
+                                     "right now. Say so briefly in character if it matters."})
+                    reply = await self.ai.chat(messages, temperature=temperature)
+            else:
+                reply = await self.ai.chat(messages, temperature=temperature)
             reply = clean_reply(reply, personality.name)
             if is_repetitive(reply, history):
                 log.info("Reply looked repetitive; regenerating")
@@ -188,20 +204,37 @@ class ConversationService:
                         reply = retry
                 except AIError:
                     pass
-            await self.store.add_message(
-                scope=scope,
-                guild_id=guild.id if guild else None,
-                channel_id=channel_id,
-                user_id=None,
-                role="assistant",
-                author_name=personality.name,
-                content=reply,
-                source="voice" if voice_mode else "text",
-            )
+            if record:
+                await self.record_assistant(scope, guild, channel_id, personality.name, reply, voice_mode)
 
-        if self.extractor.should_extract(user_row, text):
+        if record and self.extractor.should_extract(user_row, text):
             self.extractor.schedule(author.id, display_name, scope, personality.name, private=is_dm)
         return ReplyResult(text=reply, personality=personality, scope=scope)
+
+    async def record_assistant(self, scope, guild, channel_id, name: str, reply: str, voice_mode: bool = False) -> None:
+        await self.store.add_message(
+            scope=scope,
+            guild_id=guild.id if guild else None,
+            channel_id=channel_id,
+            user_id=None,
+            role="assistant",
+            author_name=name,
+            content=reply,
+            source="voice" if voice_mode else "text",
+        )
+
+
+def attach_images(messages: list[dict], images: list[str]) -> list[dict]:
+    """Copy of messages with images added to the last user message (OpenAI-style content parts)."""
+    out = [dict(m) for m in messages]
+    for m in reversed(out):
+        if m["role"] == "user":
+            text = m["content"] if isinstance(m["content"], str) else ""
+            m["content"] = [{"type": "text", "text": text}] + [
+                {"type": "image_url", "image_url": {"url": url}} for url in images
+            ]
+            break
+    return out
 
 
 def clean_reply(reply: str, name: str) -> str:

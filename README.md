@@ -276,7 +276,14 @@ Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.exam
 | `LISTEN_SILENCE_SECONDS` | `1.0` | Pause length that ends a sentence |
 | `LISTEN_THRESHOLD` | `350` | Mic loudness needed to count as speech |
 | `STT_MODEL` | `scribe_v1` | ElevenLabs speech-to-text model |
-| `STT_LANGUAGE` | *(auto)* | Force a language code, e.g. `en` |
+| `STT_LANGUAGE` | `en` | Voice transcription language (`auto` to detect) |
+| `REPLY_LANGUAGE` | `English` | Language she always replies in unless asked otherwise |
+| `VISION_ENABLED` | `true` | Let her look at images and screen snapshots |
+| `VISION_MODEL` | same as `LITEROUTER_MODEL` | A vision-capable model for images |
+| `SCREEN_WEBHOOK_IDS` | — | Webhook ID(s) the screen-watch script posts with |
+| `SCREEN_OWNER_IDS` | `889978165055873134` | Whose screen it is (their turns include the latest snapshot) |
+| `SCREEN_MIN_INTERVAL_SECONDS` | `20` | Minimum time between screen comments |
+| `SCREEN_CONTEXT_SECONDS` | `120` | How long a snapshot counts as "what's on screen now" |
 | `MEDIA_ENABLED` | `true` | Allow songs and sound effects |
 | `MUSIC_DEFAULT_SECONDS` | `30` | Song length when none is asked for |
 | `MUSIC_MAX_SECONDS` | `120` | Longest song allowed |
@@ -314,6 +321,25 @@ Anyone in a server can ask in normal chat (mention or reply to her), or use the 
 - Music and sound effects use your existing ElevenLabs key, but your **ElevenLabs plan must include them**. If it doesn't, she says so in chat.
 - ElevenLabs applies its own content rules. For example, it refuses prompts that name real artists or copyrighted lyrics and suggests an alternative prompt, which she passes on. The bot can't override that.
 - Voice messages need FFmpeg (already needed for voice).
+
+### Images and "watching your screen"
+
+**Images:** post a screenshot or photo when you mention or reply to Seris (or reply to an image while mentioning her) and she'll look at it and respond. This needs a **vision-capable model**: set `VISION_MODEL` to one if your main `LITEROUTER_MODEL` can't read images. If the model rejects images, she says she can't see them, and the log tells you to set `VISION_MODEL`.
+
+**Screenshare:** ⚠️ Discord does **not** let bots watch Go Live / screenshare video. The only workarounds use user-account "self-bots", which break Discord's rules and can get accounts banned, so this project doesn't do that. Instead, a small script on your PC sends her snapshots of your screen:
+
+1. 📱/💻 In Discord, open the channel where she should comment, then **Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL**.
+2. The webhook ID is the number in that URL after `/webhooks/`. Set it in FadeHost as `SCREEN_WEBHOOK_IDS`, then restart the bot. Also give the bot **Manage Messages** in that channel so it can delete the snapshots after reading them.
+3. 💻 On your PC (needs Python): download `tools/screen_watch.py` from this repo, run `pip install mss pillow`, then run
+   `python screen_watch.py --webhook "PASTE_WEBHOOK_URL"`
+4. Whenever your screen changes (at most every 8 seconds), a snapshot is sent. Seris comments on anything notable, out loud too if she's in your voice channel, and stays quiet when nothing interesting is happening. When you talk to her by text or mic, she also sees your current screen, so "what do you think of this?" works.
+5. Press Ctrl+C in that window to stop.
+
+Keep the webhook URL private; anyone with it can post in that channel. Only snapshots from the webhook IDs you list are treated as your screen. Each snapshot costs a vision-model request, so use `--interval` or `SCREEN_MIN_INTERVAL_SECONDS` to slow it down.
+
+### Language
+
+Seris always replies in **English** (`REPLY_LANGUAGE`) unless someone asks for another language. Voice transcription is also locked to English (`STT_LANGUAGE=en`), which stops short or mumbled clips from being misheard as another language. Set `STT_LANGUAGE=auto` to let it detect the language.
 
 ### Server awareness and gossip
 
@@ -513,6 +539,8 @@ bot/
   dave_fix.py            activates DAVE decryption keys (missing step in discord.py 2.7.1)
   stt.py                 speech-to-text (ElevenLabs Scribe)
   media.py               voice messages, songs (ElevenLabs Music), sound effects
+  vision.py              image understanding + screen-watch frames
+tools/screen_watch.py    runs on your PC: sends screen snapshots for Seris to watch
   tts/
     base.py              provider interface + text cleanup/chunking
     elevenlabs.py        ElevenLabs implementation
@@ -544,7 +572,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 74 tests passing:**
+**Tested automatically in this repository (no credentials needed), 81 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
@@ -553,6 +581,7 @@ pytest                      # run the tests
 - A full conversation run (user message → reply → memory extraction → the memory being used in the next prompt) against the fake server
 - ElevenLabs client against a fake server (audio download, voice-not-found error, voice list), speech text clean-up and chunking
 - **FFmpeg → Opus decoding** with the exact audio source used for voice playback
+- Vision: images reaching the vision model as content parts, falling back when a model can't read images, screen-frame rules (owner only, freshness, rate limit), unrecorded screen turns, the screen-watch script's change detection and upload format, and the English reply rule
 - Media: request detection, song-length parsing, voice-message Ogg/Opus encoding, duration and waveform, the exact voice-message API payload, and ElevenLabs Music/Sound Effects (including plan and content-rule errors) against a fake server
 - Voice connection: joins with `self_deaf=False` / `self_mute=False` using the receive-capable client, and leaving stops playback before disconnecting
 - Listening: user filtering, DAVE decryption (with a simulated session), real Opus decode, end-of-speech detection, noise and blip rejection, WAV conversion, ElevenLabs STT against a fake server, transcript → reply hand-off
@@ -568,6 +597,7 @@ pytest                      # run the tests
 - Actually logging in to Discord, syncing slash commands and replying in a server
 - Real LiteRouter responses (base URL and model name), and how well your chosen model follows the JSON memory format
 - Real ElevenLabs audio, and joining a real voice channel and playing audio there (including Discord's DAVE voice encryption, handled by discord.py 2.7 and `davey`)
+- Real vision-model output, and the screen-watch script against a real screen and webhook
 - Sending a real voice message to Discord, and real ElevenLabs Music / Sound Effects output
 - **Hearing a real mic in a real voice channel** (receiving and decrypting live DAVE audio, real ElevenLabs transcription)
 - Anything on FadeHost: Python version, GitHub connection, startup settings, whether FFmpeg is available, and **whether your storage path survives restarts and redeploys** (use section 9 to check)

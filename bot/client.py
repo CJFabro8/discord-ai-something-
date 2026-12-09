@@ -25,6 +25,7 @@ from bot.media import (
     temp_path,
 )
 from bot.memory import MemoryStore
+from bot.vision import ScreenFrame, ScreenWatch, attachment_data_url, image_attachments
 from bot.stt import create_stt_provider
 from bot.observer import Observer, ObserverStore
 from bot.personality import PersonalityManager
@@ -103,6 +104,10 @@ class SerisBot(commands.Bot):
             dave_fix.install()
         self.media = ElevenLabsMedia(settings.elevenlabs_api_key) if (settings.elevenlabs_api_key and settings.media_enabled) else None
         self._media_last: dict[int, float] = {}
+        self.screen = ScreenWatch(
+            settings.screen_webhook_ids, settings.screen_owner_ids,
+            settings.screen_min_interval, settings.screen_context_seconds,
+        )
         self.voice = VoiceManager(
             self,
             create_tts_provider(settings),
@@ -249,6 +254,10 @@ class SerisBot(commands.Bot):
         return message.channel.id in self.settings.chat_channel_ids
 
     async def on_message(self, message: discord.Message) -> None:
+        if self.user is not None and self.screen.is_frame(message):
+            if not self.maintenance:
+                await self._handle_screen_frame(message)
+            return
         if message.author.bot or self.user is None or message.webhook_id is not None:
             return
         if message.type not in (discord.MessageType.default, discord.MessageType.reply):
@@ -294,6 +303,7 @@ class SerisBot(commands.Bot):
 
         try:
             async with message.channel.typing():
+                images = await self._images_for(message)
                 result = await self.conversation.respond(
                     author=message.author,
                     guild=guild,
@@ -302,6 +312,7 @@ class SerisBot(commands.Bot):
                     voice_mode=speak_aloud,
                     bot_user_id=self.user.id,
                     message_id=message.id,
+                    images=images,
                 )
         except AIError as exc:
             await self._safe_reply(message, f"*{exc}*")
@@ -340,6 +351,7 @@ class SerisBot(commands.Bot):
             source="voice",
             voice_mode=True,
             bot_user_id=self.user.id if self.user else None,
+            images=self._screen_images(guild.id, member.id),
         )
         gs = await self.store.guild_settings(guild.id)
         try:
@@ -353,6 +365,84 @@ class SerisBot(commands.Bot):
                     await channel.send(part, allowed_mentions=SAFE_MENTIONS)
                 except discord.HTTPException:
                     break
+
+    # ------------------------------------------------------------- vision
+    def _screen_images(self, guild_id: int | None, user_id: int) -> list[str] | None:
+        if not self.settings.vision_enabled:
+            return None
+        frame = self.screen.latest_for(guild_id, user_id)
+        return [frame] if frame else None
+
+    async def _images_for(self, message: discord.Message) -> list[str] | None:
+        """Images attached to (or replied-to by) this message, else the user's live screen frame."""
+        if not self.settings.vision_enabled:
+            return None
+        atts = image_attachments(message)
+        ref = message.reference.resolved if message.reference else None
+        if not atts and isinstance(ref, discord.Message):
+            atts = image_attachments(ref)
+        urls = [u for u in [await attachment_data_url(a) for a in atts] if u]
+        if urls:
+            return urls
+        return self._screen_images(message.guild.id if message.guild else None, message.author.id)
+
+    async def _handle_screen_frame(self, message: discord.Message) -> None:
+        """A snapshot from tools/screen_watch.py: remember it and maybe comment."""
+        guild = message.guild
+        assert guild is not None
+        atts = image_attachments(message, 1)
+        if not atts or not self.settings.vision_enabled:
+            return
+        data_url = await attachment_data_url(atts[0])
+        try:
+            await message.delete()  # keep the channel tidy (needs Manage Messages)
+        except discord.HTTPException:
+            pass
+        if not data_url:
+            return
+        self.screen.store(guild.id, ScreenFrame(data_url, time.monotonic(), message.channel.id))
+        if not self.screen.should_comment(guild.id):
+            return
+        owner_id = next(iter(self.settings.screen_owner_ids), None)
+        member = guild.get_member(owner_id) if owner_id else None
+        if member is None and owner_id:
+            try:
+                member = await guild.fetch_member(owner_id)
+            except discord.HTTPException:
+                return
+        if member is None:
+            return
+        in_voice = self.voice.is_active(guild)
+        try:
+            result = await self.conversation.respond(
+                author=member, guild=guild, channel_id=message.channel.id,
+                text="(live screenshot of my screen)", images=[data_url], record=False, voice_mode=in_voice,
+                bot_user_id=self.user.id if self.user else None,
+                extra_instruction=(
+                    f"This is a live snapshot of {member.display_name}'s screen; you're watching their screenshare. "
+                    "React like a friend watching along: one short line about something specific and notable "
+                    "(what they're doing, a mistake, something funny, a tip). Don't describe the whole screen. "
+                    "If nothing interesting changed or there's nothing worth saying, reply with exactly SKIP."
+                ),
+            )
+        except AIError as exc:
+            log.info("Screen comment failed: %s", exc)
+            return
+        reply = result.text.strip()
+        if not reply or reply.upper().strip(" .!*") == "SKIP" or reply == "…":
+            return
+        channel = message.channel
+        await self.conversation.record_assistant(result.scope, guild, channel.id, result.personality.name, reply, in_voice)
+        try:
+            await channel.send(split_message(reply)[0], allowed_mentions=SAFE_MENTIONS)
+        except discord.HTTPException:
+            pass
+        if in_voice:
+            gs = await self.store.guild_settings(guild.id)
+            try:
+                await self.voice.speak(guild, reply, voice_id=gs.get("voice_id") or result.personality.voice_id)
+            except VoiceError:
+                pass
 
     # ------------------------------------------------------------- media
     def media_unavailable(self, kind: str) -> str | None:
