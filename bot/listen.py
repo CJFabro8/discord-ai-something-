@@ -161,6 +161,7 @@ if HAS_VOICE_RECV:
             self.collector = collector
             self._decoders: dict[int, discord.opus.Decoder] = {}
             self._errors = 0
+            self._announced: set[int] = set()
 
         def wants_opus(self) -> bool:
             return True  # we decrypt (DAVE) before decoding, so take the raw packets
@@ -185,6 +186,10 @@ if HAS_VOICE_RECV:
                 if self._errors in (1, 50, 500):
                     log.warning("Couldn't decode received voice audio (%s errors so far): %s", self._errors, exc)
                 return
+            if user.id not in self._announced:
+                self._announced.add(user.id)
+                log.info("Receiving mic audio from user %s (DAVE %s)", user.id,
+                         "on" if getattr(getattr(getattr(self.voice_client, "_connection", None), "dave_session", None), "ready", False) else "off")
             self.collector.add(user.id, pcm)
 
         def _dave_decrypt(self, user_id: int, opus: bytes) -> bytes | None:
@@ -307,7 +312,9 @@ class VoiceListener:
                 log.exception("Speech-to-text crashed")
                 return
             text = text.strip()
+            log.info("Transcribed %.1fs of speech from %s: %d chars", len(pcm) / (SAMPLE_RATE * CHANNELS * SAMPLE_WIDTH), user_id, len(text))
             if not self.accept(text):
+                log.info("Ignored transcript (empty, noise, or name not said)")
                 return
             member = guild.get_member(user_id)
             if member is None or self.on_transcript is None:
