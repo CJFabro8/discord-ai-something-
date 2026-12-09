@@ -1,0 +1,231 @@
+"""Configuration loaded from environment variables.
+
+Every credential and tunable lives in the environment. Nothing secret is ever
+hard-coded or written to logs. Call :func:`load_settings` once at startup.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# Required by the bot to start at all.
+REQUIRED_CORE = ("DISCORD_TOKEN", "LITEROUTER_API_KEY", "LITEROUTER_BASE_URL", "LITEROUTER_MODEL")
+# Required for voice features. The bot still starts without these, but voice
+# commands report that text-to-speech is not configured.
+REQUIRED_VOICE = ("ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID")
+
+
+class ConfigError(Exception):
+    """Raised when configuration is missing or invalid."""
+
+
+def _get(name: str, default: str | None = None) -> str | None:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    value = value.strip()
+    return value if value else default
+
+
+def _int(name: str, default: int, minimum: int | None = None, maximum: int | None = None) -> int:
+    raw = _get(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a whole number, got {raw!r}") from exc
+    if minimum is not None and value < minimum:
+        raise ConfigError(f"{name} must be at least {minimum}, got {value}")
+    if maximum is not None and value > maximum:
+        raise ConfigError(f"{name} must be at most {maximum}, got {value}")
+    return value
+
+
+def _float(name: str, default: float, minimum: float | None = None, maximum: float | None = None) -> float:
+    raw = _get(name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a number, got {raw!r}") from exc
+    if minimum is not None and value < minimum:
+        raise ConfigError(f"{name} must be at least {minimum}, got {value}")
+    if maximum is not None and value > maximum:
+        raise ConfigError(f"{name} must be at most {maximum}, got {value}")
+    return value
+
+
+def _bool(name: str, default: bool) -> bool:
+    raw = _get(name)
+    if raw is None:
+        return default
+    return raw.lower() in {"1", "true", "yes", "on", "y"}
+
+
+def _id_list(name: str) -> frozenset[int]:
+    raw = _get(name, "") or ""
+    ids: set[int] = set()
+    for part in raw.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if not part.isdigit():
+            raise ConfigError(f"{name} must be a comma-separated list of Discord IDs, got {part!r}")
+        ids.add(int(part))
+    return frozenset(ids)
+
+
+@dataclass(frozen=True)
+class Settings:
+    # Discord
+    discord_token: str
+    owner_ids: frozenset[int]
+    chat_channel_ids: frozenset[int]
+    dev_guild_id: int | None
+
+    # LiteRouter (OpenAI-compatible)
+    literouter_api_key: str
+    literouter_base_url: str
+    literouter_model: str
+    memory_model: str
+    ai_temperature: float
+    ai_max_tokens: int
+    ai_timeout: float
+    ai_max_concurrency: int
+    ai_frequency_penalty: float
+    ai_presence_penalty: float
+    ai_send_penalties: bool
+
+    # ElevenLabs
+    elevenlabs_api_key: str | None
+    elevenlabs_voice_id: str | None
+    elevenlabs_model: str
+    elevenlabs_output_format: str
+    tts_max_concurrency: int
+    tts_max_chars: int
+    tts_chunk_chars: int
+
+    # Storage
+    database_path: Path
+    backup_dir: Path
+    backup_keep: int
+    backup_interval_hours: int
+    temp_audio_dir: Path
+
+    # Conversation / memory tuning
+    history_messages: int
+    history_char_budget: int
+    history_retention_per_channel: int
+    memory_top_k: int
+    memory_min_importance: int
+    memory_extract_every: int
+    user_cooldown_seconds: float
+    voice_idle_timeout: int
+    default_personality: str
+    personalities_dir: Path
+
+    log_level: str
+
+    voice_enabled: bool = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "voice_enabled", bool(self.elevenlabs_api_key and self.elevenlabs_voice_id))
+
+    def secret_values(self) -> list[str]:
+        """Values that must never appear in logs."""
+        return [v for v in (self.discord_token, self.literouter_api_key, self.elevenlabs_api_key) if v]
+
+
+def load_settings(load_dotenv_file: bool = True) -> Settings:
+    """Read configuration from the environment and validate it.
+
+    A local ``.env`` file is loaded if python-dotenv is installed and the file
+    exists. This is a convenience for running on your own computer; on a host,
+    set the variables in the hosting panel instead.
+    """
+    if load_dotenv_file:
+        try:
+            from dotenv import load_dotenv
+
+            load_dotenv(PROJECT_ROOT / ".env", override=False)
+        except ImportError:  # pragma: no cover - optional
+            pass
+
+    missing = [name for name in REQUIRED_CORE if not _get(name)]
+    if missing:
+        raise ConfigError(
+            "Missing required environment variable(s): "
+            + ", ".join(missing)
+            + ". Set them in your hosting panel (or in a local .env file). See README.md."
+        )
+
+    base_url = (_get("LITEROUTER_BASE_URL") or "").rstrip("/")
+    if not base_url.startswith(("https://", "http://")):
+        raise ConfigError("LITEROUTER_BASE_URL must start with https:// (for example https://<provider>/v1)")
+    # Allow people to paste the full endpoint by mistake.
+    if base_url.endswith("/chat/completions"):
+        base_url = base_url[: -len("/chat/completions")]
+
+    db_path = Path(_get("DATABASE_PATH", "/data/seris.db")).expanduser()
+    if not db_path.is_absolute():
+        db_path = (PROJECT_ROOT / db_path).resolve()
+
+    backup_dir_raw = _get("BACKUP_DIR")
+    backup_dir = Path(backup_dir_raw).expanduser() if backup_dir_raw else db_path.parent / "backups"
+
+    temp_dir_raw = _get("TEMP_AUDIO_DIR")
+    temp_audio_dir = Path(temp_dir_raw).expanduser() if temp_dir_raw else Path(os.environ.get("TMPDIR", "/tmp")) / "seris-audio"
+
+    model = _get("LITEROUTER_MODEL")
+    dev_guild = _get("DEV_GUILD_ID")
+    if dev_guild is not None and not dev_guild.isdigit():
+        raise ConfigError("DEV_GUILD_ID must be a Discord server ID (numbers only)")
+
+    personalities_dir = Path(_get("PERSONALITIES_DIR", str(PROJECT_ROOT / "config" / "personalities"))).expanduser()
+
+    return Settings(
+        discord_token=_get("DISCORD_TOKEN"),
+        owner_ids=_id_list("BOT_OWNER_IDS"),
+        chat_channel_ids=_id_list("CHAT_CHANNEL_IDS"),
+        dev_guild_id=int(dev_guild) if dev_guild else None,
+        literouter_api_key=_get("LITEROUTER_API_KEY"),
+        literouter_base_url=base_url,
+        literouter_model=model,
+        memory_model=_get("MEMORY_MODEL", model),
+        ai_temperature=_float("AI_TEMPERATURE", 0.85, 0.0, 2.0),
+        ai_max_tokens=_int("AI_MAX_TOKENS", 600, 50, 8000),
+        ai_timeout=_float("AI_TIMEOUT_SECONDS", 60.0, 5.0, 600.0),
+        ai_max_concurrency=_int("AI_MAX_CONCURRENCY", 3, 1, 20),
+        ai_frequency_penalty=_float("AI_FREQUENCY_PENALTY", 0.4, -2.0, 2.0),
+        ai_presence_penalty=_float("AI_PRESENCE_PENALTY", 0.3, -2.0, 2.0),
+        ai_send_penalties=_bool("AI_SEND_PENALTIES", True),
+        elevenlabs_api_key=_get("ELEVENLABS_API_KEY"),
+        elevenlabs_voice_id=_get("ELEVENLABS_VOICE_ID"),
+        elevenlabs_model=_get("ELEVENLABS_MODEL", "eleven_multilingual_v2"),
+        elevenlabs_output_format=_get("ELEVENLABS_OUTPUT_FORMAT", "mp3_44100_128"),
+        tts_max_concurrency=_int("TTS_MAX_CONCURRENCY", 1, 1, 5),
+        tts_max_chars=_int("TTS_MAX_CHARS", 1200, 50, 10000),
+        tts_chunk_chars=_int("TTS_CHUNK_CHARS", 400, 80, 2500),
+        database_path=db_path,
+        backup_dir=backup_dir,
+        backup_keep=_int("BACKUP_KEEP", 7, 0, 365),
+        backup_interval_hours=_int("BACKUP_INTERVAL_HOURS", 24, 0, 24 * 30),
+        temp_audio_dir=temp_audio_dir,
+        history_messages=_int("HISTORY_MESSAGES", 20, 2, 200),
+        history_char_budget=_int("HISTORY_CHAR_BUDGET", 8000, 500, 200000),
+        history_retention_per_channel=_int("HISTORY_RETENTION_PER_CHANNEL", 1000, 50, 1000000),
+        memory_top_k=_int("MEMORY_TOP_K", 8, 0, 50),
+        memory_min_importance=_int("MEMORY_MIN_IMPORTANCE", 3, 1, 5),
+        memory_extract_every=_int("MEMORY_EXTRACT_EVERY", 3, 1, 50),
+        user_cooldown_seconds=_float("USER_COOLDOWN_SECONDS", 2.0, 0.0, 60.0),
+        voice_idle_timeout=_int("VOICE_IDLE_TIMEOUT_SECONDS", 1800, 0, 86400),
+        default_personality=_get("DEFAULT_PERSONALITY", "seris"),
+        personalities_dir=personalities_dir,
+        log_level=(_get("LOG_LEVEL", "INFO") or "INFO").upper(),
+    )
