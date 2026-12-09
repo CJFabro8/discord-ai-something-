@@ -7,6 +7,7 @@ import logging
 import time
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 from bot.ai import AIError, LiteRouterClient, MemoryExtractor
@@ -16,9 +17,32 @@ from bot.database import Database, rotate_backups
 from bot.memory import MemoryStore
 from bot.personality import PersonalityManager
 from bot.tts import create_tts_provider
+from bot.text_commands import MAINTENANCE_FLAG, handle_text_command
 from bot.voice import VoiceError, VoiceManager
 
 log = logging.getLogger(__name__)
+
+
+NORMAL_ACTIVITY = discord.CustomActivity(name="Listening for a mention")
+MAINTENANCE_ACTIVITY = discord.CustomActivity(name="🔧 Under maintenance")
+
+
+class SerisTree(app_commands.CommandTree):
+    """Blocks slash commands while maintenance mode is on (owners can still use /status)."""
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        bot = interaction.client
+        if not getattr(bot, "maintenance", False):
+            return True
+        if interaction.command and interaction.command.name == "status" and bot.can_toggle_maintenance(interaction.user.id):
+            return True
+        try:
+            await interaction.response.send_message(
+                "🔧 Seris is under maintenance right now. Try again later.", ephemeral=True
+            )
+        except discord.HTTPException:
+            pass
+        return False
 
 
 class SerisBot(commands.Bot):
@@ -32,7 +56,8 @@ class SerisBot(commands.Bot):
             intents=intents,
             help_command=None,
             allowed_mentions=SAFE_MENTIONS,
-            activity=discord.CustomActivity(name="Listening for a mention"),
+            activity=NORMAL_ACTIVITY,
+            tree_cls=SerisTree,
         )
         self.settings = settings
         self.db = db
@@ -54,6 +79,7 @@ class SerisBot(commands.Bot):
         self.owner_id_set: set[int] = set(settings.owner_ids)
         self._background: list[asyncio.Task] = []
         self.last_backup: str | None = None
+        self.maintenance = False
 
     # ----------------------------------------------------------------- setup
     async def setup_hook(self) -> None:
@@ -61,6 +87,9 @@ class SerisBot(commands.Bot):
 
         await self.add_cog(SerisCommands(self))
         self.voice.start()
+        self.maintenance = (await self.store.get_flag(MAINTENANCE_FLAG)) == "1"
+        if self.maintenance:
+            log.warning("Starting in MAINTENANCE mode (type 'seris maintenance off' to enable the bot)")
         try:
             app = await self.application_info()
             if app.team:
@@ -83,6 +112,28 @@ class SerisBot(commands.Bot):
 
     def is_owner_id(self, user_id: int) -> bool:
         return user_id in self.owner_id_set
+
+    def can_toggle_maintenance(self, user_id: int) -> bool:
+        return self.is_owner_id(user_id) or user_id in self.settings.maintenance_user_ids
+
+    async def set_maintenance(self, on: bool) -> None:
+        """Disable (on=True) or re-enable the bot. Persisted, so it survives restarts."""
+        self.maintenance = on
+        await self.store.set_flag(MAINTENANCE_FLAG, "1" if on else None)
+        if on:
+            for guild in list(self.guilds):
+                if guild.voice_client is not None:
+                    await self.voice.leave(guild)
+        await self._apply_presence()
+
+    async def _apply_presence(self) -> None:
+        try:
+            if self.maintenance:
+                await self.change_presence(status=discord.Status.dnd, activity=MAINTENANCE_ACTIVITY)
+            else:
+                await self.change_presence(status=discord.Status.online, activity=NORMAL_ACTIVITY)
+        except Exception:  # not connected yet; on_ready will apply it
+            pass
 
     async def close(self) -> None:
         log.info("Shutting down…")
@@ -123,6 +174,7 @@ class SerisBot(commands.Bot):
     async def on_ready(self) -> None:
         assert self.user is not None
         log.info("Logged in as %s (id %s) in %d servers", self.user, self.user.id, len(self.guilds))
+        await self._apply_presence()
 
     async def on_voice_state_update(self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState) -> None:
         if self.user and member.id == self.user.id:
@@ -143,6 +195,10 @@ class SerisBot(commands.Bot):
         if message.author.bot or self.user is None or message.webhook_id is not None:
             return
         if message.type not in (discord.MessageType.default, discord.MessageType.reply):
+            return
+        if await handle_text_command(self, message):
+            return
+        if self.maintenance:
             return
         if not self._is_addressed(message):
             return

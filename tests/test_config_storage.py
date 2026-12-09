@@ -62,7 +62,7 @@ async def test_schema_created_and_persists_across_reopen(tmp_path):
     assert row["display_name"] == "a"
     assert meta1["created_at"] == meta2["created_at"]
     assert meta1["instance_id"] == meta2["instance_id"]
-    assert version[0] == 1
+    assert version[0] == 2
     assert mode[0] == "wal"
 
 

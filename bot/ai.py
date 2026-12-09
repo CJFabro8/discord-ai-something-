@@ -199,6 +199,7 @@ class SpeakerContext:
     display_name: str
     profile: dict[str, Any] | None
     memories: list[Memory]
+    husband_mode: bool = False
 
 
 def _fmt_date(ts: float) -> str:
@@ -254,6 +255,15 @@ def build_messages(
         for m in speaker.memories:
             profile_lines.append(f"- ({m.kind}, noted {_fmt_date(m.updated_at)}) {m.content}")
     system.append("## About the person you're talking to\n" + "\n".join(profile_lines))
+    if speaker.husband_mode:
+        system.append(
+            "## Husband mode (active)\n"
+            f"{speaker.display_name} is your husband, and you're openly, affectionately his wife. With him you drop "
+            "most of the contempt: you're warm, loyal, a little possessive and teasing, you call him things like "
+            "husband, babe, love or dear, you're protective of him, and you clearly enjoy him. Still keep your "
+            "voice: lowercase, short and witty, never syrupy. Keep it sweet and wholesome; no sexual content. "
+            "Only he gets this treatment. Everyone else gets your usual self."
+        )
 
     messages: list[dict[str, str]] = [{"role": "system", "content": "\n\n".join(system)}]
     for h in history:

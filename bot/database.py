@@ -29,7 +29,7 @@ from typing import Any, Callable, Iterable, TypeVar
 log = logging.getLogger(__name__)
 T = TypeVar("T")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -243,7 +243,20 @@ class Database:
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
-        # Future migrations: `if version < 2: ...`
+        if version < 2:
+            # v2: small key/value table for persistent switches (maintenance, husband mode).
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS flags (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at REAL NOT NULL)"
+                )
+                conn.execute("PRAGMA user_version=2")
+                conn.execute("COMMIT")
+                log.info("Migrated database schema to v2")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        # Future migrations: `if version < 3: ...`
 
     async def close(self) -> None:
         if self._conn is None:
