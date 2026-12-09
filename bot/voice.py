@@ -64,8 +64,10 @@ class VoiceManager:
         max_chars: int = 1200,
         chunk_chars: int = 400,
         idle_timeout: int = 300,
+        listener=None,
     ) -> None:
         self.client = client
+        self.listener = listener
         self.tts = tts
         self.temp_dir = temp_dir
         self.max_chars = max_chars
@@ -143,7 +145,10 @@ class VoiceManager:
                     stale = guild.voice_client
                     if stale is not None:  # half-open connection from an earlier failure
                         await stale.disconnect(force=True)
-                    vc = await channel.connect(timeout=20.0, reconnect=True, self_deaf=True)
+                    # Join undeafened and unmuted: undeafened so Discord sends us the channel's
+                    # audio (needed for listening), unmuted so our speech is heard.
+                    cls = self.listener.connect_class() if self.listener else discord.VoiceClient
+                    vc = await channel.connect(timeout=20.0, reconnect=True, self_deaf=False, self_mute=False, cls=cls)
             except asyncio.TimeoutError as exc:
                 raise VoiceError("Connecting to the voice channel timed out. Please try again.") from exc
             except discord.ClientException as exc:
@@ -161,19 +166,37 @@ class VoiceManager:
             state.alone_since = None
             if state.worker is None or state.worker.done():
                 state.worker = asyncio.create_task(self._speech_worker(guild.id))
+            await self._ensure_undeafened(guild, vc)
+            if self.listener and not self.listener.is_listening(guild.id):
+                self.listener.attach(guild, vc)
             log.info("Joined voice channel %s in guild %s", channel.id, guild.id)
             return vc
 
+    @staticmethod
+    async def _ensure_undeafened(guild: discord.Guild, vc: discord.VoiceClient) -> None:
+        """Clear any leftover self-deaf/self-mute (e.g. from an older connection)."""
+        me = guild.me
+        voice = getattr(me, "voice", None)
+        if voice and (voice.self_deaf or voice.self_mute):
+            try:
+                await guild.change_voice_state(channel=vc.channel, self_deaf=False, self_mute=False)
+            except Exception:
+                log.warning("Couldn't clear self-deaf/self-mute in guild %s", guild.id)
+
     async def leave(self, guild: discord.Guild) -> bool:
         state = self._states.pop(guild.id, None)
+        vc = guild.voice_client
+        if self.listener:
+            self.listener.detach(guild.id, vc if isinstance(vc, discord.VoiceClient) else None)
         if state:
             self._drain(state, VoiceError("Left the voice channel."))
             if state.worker:
                 state.worker.cancel()
-        vc = guild.voice_client
         if vc is None:
             return state is not None
         try:
+            if isinstance(vc, discord.VoiceClient) and (vc.is_playing() or vc.is_paused()):
+                vc.stop()
             await vc.disconnect(force=True)
         except Exception:  # pragma: no cover - best effort
             log.exception("Error while disconnecting from voice")
@@ -188,6 +211,8 @@ class VoiceManager:
                 await asyncio.sleep(5)
                 if self.voice_client(guild) is None and guild.id in self._states:
                     log.info("Disconnected from voice in guild %s; cleaning up", guild.id)
+                    if self.listener:
+                        self.listener.detach(guild.id)
                     state = self._states.pop(guild.id)
                     self._drain(state, VoiceError("I was disconnected from voice."))
                     if state.worker:
@@ -204,6 +229,8 @@ class VoiceManager:
         self.cleanup_temp_files(max_age=0)
         if self.tts:
             await self.tts.close()
+        if self.listener:
+            await self.listener.close()
 
     # -------------------------------------------------------------- speaking
     async def speak(self, guild: discord.Guild, text: str, voice_id: str | None = None, wait: bool = False) -> bool:
@@ -314,12 +341,21 @@ class VoiceManager:
         guild = self.client.get_guild(guild_id)
         vc = self.voice_client(guild) if guild else None
         if vc is None:
-            raise VoiceError("I lost my voice connection.")
-        # Wait out a brief reconnect, or a clip that's still finishing.
-        for _ in range(50):
-            if not vc.is_playing():
-                break
+            # discord.py may be mid-reconnect; give it a moment before giving up.
+            for _ in range(50):
+                await asyncio.sleep(0.2)
+                vc = self.voice_client(guild) if guild else None
+                if vc is not None:
+                    break
+            else:
+                raise VoiceError("I lost my voice connection.")
+        # Never cut off audio that's still playing: wait for it to finish (bounded).
+        waited = 0.0
+        while vc.is_playing() or vc.is_paused():
             await asyncio.sleep(0.1)
+            waited += 0.1
+            if waited > 120:
+                raise VoiceError("Previous audio never finished playing.")
         loop = asyncio.get_running_loop()
         finished = loop.create_future()
 

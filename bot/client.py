@@ -14,7 +14,9 @@ from bot.ai import AIError, LiteRouterClient, MemoryExtractor
 from bot.chat import SAFE_MENTIONS, ConversationService, message_to_text, split_message
 from bot.config import Settings
 from bot.database import Database, rotate_backups
+from bot.listen import VoiceListener
 from bot.memory import MemoryStore
+from bot.stt import create_stt_provider
 from bot.observer import Observer, ObserverStore
 from bot.personality import PersonalityManager
 from bot.tts import create_tts_provider
@@ -76,6 +78,16 @@ class SerisBot(commands.Bot):
         self.conversation = ConversationService(
             settings, self.ai, self.store, personalities, self.extractor, observer=self.observer
         )
+        self.listener = VoiceListener(
+            create_stt_provider(settings) if settings.voice_enabled else None,
+            settings.listen_user_ids,
+            enabled=settings.listen_enabled,
+            silence_seconds=settings.listen_silence_seconds,
+            threshold=settings.listen_threshold,
+            require_name=settings.listen_require_name,
+            names=tuple({"seris", personalities.get(None).name.lower()}),
+        )
+        self.listener.on_transcript = self._on_voice_transcript
         self.voice = VoiceManager(
             self,
             create_tts_provider(settings),
@@ -84,6 +96,7 @@ class SerisBot(commands.Bot):
             max_chars=settings.tts_max_chars,
             chunk_chars=settings.tts_chunk_chars,
             idle_timeout=settings.voice_idle_timeout,
+            listener=self.listener,
         )
         self.started_at = time.time()
         self.owner_id_set: set[int] = set(settings.owner_ids)
@@ -281,6 +294,37 @@ class SerisBot(commands.Bot):
                 await self.voice.speak(guild, result.text, voice_id=voice_id)
             except VoiceError as exc:
                 log.info("Not speaking reply: %s", exc)
+
+    async def _on_voice_transcript(self, guild: discord.Guild, member: discord.Member, text: str) -> None:
+        """Someone allowed spoke in voice: reply in the linked text channel and out loud."""
+        if self.maintenance or not self.voice.is_active(guild):
+            return
+        vc = self.voice.voice_client(guild)
+        if vc is None or member.voice is None or member.voice.channel is None or member.voice.channel.id != vc.channel.id:
+            return  # only answer people in the same voice channel
+        channel_id = self.voice.linked_text_channel(guild.id)
+        channel = self.get_channel(channel_id) if channel_id else None
+        result = await self.conversation.respond(
+            author=member,
+            guild=guild,
+            channel_id=channel_id or vc.channel.id,
+            text=text,
+            source="voice",
+            voice_mode=True,
+            bot_user_id=self.user.id if self.user else None,
+        )
+        gs = await self.store.guild_settings(guild.id)
+        try:
+            await self.voice.speak(guild, result.text, voice_id=gs.get("voice_id") or result.personality.voice_id)
+        except VoiceError as exc:
+            log.info("Couldn't speak voice reply: %s", exc)
+        if isinstance(channel, discord.abc.Messageable):
+            transcript = f"🎙️ **{member.display_name}:** {text}\n**{result.personality.name}:** {result.text}"
+            for part in split_message(transcript):
+                try:
+                    await channel.send(part, allowed_mentions=SAFE_MENTIONS)
+                except discord.HTTPException:
+                    break
 
     async def _send_reply(self, message: discord.Message, text: str) -> None:
         parts = split_message(text)

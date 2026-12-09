@@ -1,0 +1,344 @@
+"""Voice listening: Seris hears specific users in a voice channel and answers out loud.
+
+How it works:
+1. Seris joins with ``discord-ext-voice-recv``'s ``VoiceRecvClient`` (not
+   deafened), so Discord sends her the channel's audio.
+2. ``ListenSink`` receives Opus packets on a background thread, keeps only the
+   allowed user(s) (``LISTEN_USER_IDS``), removes Discord's DAVE end-to-end
+   encryption with discord.py's own DAVE session, and decodes to PCM.
+3. A simple voice-activity detector (loudness + silence timing) cuts the
+   audio into utterances: when you stop talking for ``LISTEN_SILENCE_SECONDS``,
+   the utterance is finished.
+4. The clip is converted to 16 kHz mono WAV and transcribed (ElevenLabs
+   Scribe by default), then handed to the normal conversation pipeline. The
+   reply is posted in the linked text channel and spoken in voice.
+
+Listening is optional: if the receive library or speech-to-text isn't
+available, Seris still joins and speaks normally.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import logging
+import threading
+import time
+import wave
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable
+
+import discord
+
+try:  # optional dependency
+    from discord.ext import voice_recv
+    from discord.ext.voice_recv.rtp import OPUS_SILENCE
+
+    HAS_VOICE_RECV = True
+except Exception:  # pragma: no cover - depends on install
+    voice_recv = None  # type: ignore[assignment]
+    OPUS_SILENCE = b"\xf8\xff\xfe"
+    HAS_VOICE_RECV = False
+
+try:
+    import audioop  # stdlib on <=3.12, provided by audioop-lts on 3.13+
+except ImportError:  # pragma: no cover
+    audioop = None  # type: ignore[assignment]
+
+try:
+    import davey  # type: ignore
+
+    HAS_DAVEY = True
+except ImportError:  # pragma: no cover
+    davey = None  # type: ignore[assignment]
+    HAS_DAVEY = False
+
+from bot.stt import STTError, STTProvider
+
+log = logging.getLogger(__name__)
+
+SAMPLE_RATE = 48000
+CHANNELS = 2
+SAMPLE_WIDTH = 2
+FRAME_SECONDS = 0.02  # Discord sends 20 ms Opus frames
+
+TranscriptHandler = Callable[[discord.Guild, discord.Member, str], Awaitable[None]]
+
+
+def pcm_to_wav_16k_mono(pcm: bytes) -> bytes:
+    """48 kHz stereo s16le PCM -> 16 kHz mono WAV (smaller upload, ideal for speech recognition)."""
+    if audioop is None:
+        mono, rate = pcm, SAMPLE_RATE
+        channels = CHANNELS
+    else:
+        mono = audioop.tomono(pcm, SAMPLE_WIDTH, 0.5, 0.5)
+        mono, _ = audioop.ratecv(mono, SAMPLE_WIDTH, 1, SAMPLE_RATE, 16000, None)
+        rate, channels = 16000, 1
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(SAMPLE_WIDTH)
+        w.setframerate(rate)
+        w.writeframes(mono)
+    return buf.getvalue()
+
+
+def frame_loudness(pcm: bytes) -> int:
+    if audioop is None or not pcm:
+        return 1000 if pcm else 0
+    return audioop.rms(pcm, SAMPLE_WIDTH)
+
+
+@dataclass
+class Utterance:
+    chunks: list[bytes] = field(default_factory=list)
+    voiced_frames: int = 0
+    total_frames: int = 0
+    started: float = 0.0
+    last_voice: float = 0.0
+
+    @property
+    def duration(self) -> float:
+        return self.total_frames * FRAME_SECONDS
+
+    @property
+    def voiced_seconds(self) -> float:
+        return self.voiced_frames * FRAME_SECONDS
+
+
+class UtteranceCollector:
+    """Thread-safe per-user audio buffers with silence-based end-of-speech detection."""
+
+    def __init__(self, *, silence_seconds: float, min_speech_seconds: float, max_seconds: float, threshold: int) -> None:
+        self.silence_seconds = silence_seconds
+        self.min_speech_seconds = min_speech_seconds
+        self.max_seconds = max_seconds
+        self.threshold = threshold
+        self._lock = threading.Lock()
+        self._buffers: dict[int, Utterance] = {}
+
+    def add(self, user_id: int, pcm: bytes, now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        voiced = frame_loudness(pcm) >= self.threshold
+        with self._lock:
+            utt = self._buffers.get(user_id)
+            if utt is None:
+                if not voiced:
+                    return  # don't start an utterance on background noise
+                utt = self._buffers[user_id] = Utterance(started=now, last_voice=now)
+            utt.chunks.append(pcm)
+            utt.total_frames += 1
+            if voiced:
+                utt.voiced_frames += 1
+                utt.last_voice = now
+
+    def pop_finished(self, now: float | None = None) -> list[tuple[int, bytes]]:
+        """Return (user_id, pcm) for utterances that have ended; discard ones too short to be speech."""
+        now = time.monotonic() if now is None else now
+        done: list[tuple[int, bytes]] = []
+        with self._lock:
+            for user_id, utt in list(self._buffers.items()):
+                silent_for = now - utt.last_voice
+                if utt.duration >= self.max_seconds or silent_for >= self.silence_seconds:
+                    del self._buffers[user_id]
+                    if utt.voiced_seconds >= self.min_speech_seconds:
+                        done.append((user_id, b"".join(utt.chunks)))
+        return done
+
+    def clear(self) -> None:
+        with self._lock:
+            self._buffers.clear()
+
+
+if HAS_VOICE_RECV:
+
+    class ListenSink(voice_recv.AudioSink):  # type: ignore[misc]
+        """Receives raw Opus, keeps allowed users only, undoes DAVE E2EE, decodes to PCM."""
+
+        def __init__(self, allowed_user_ids: frozenset[int], collector: UtteranceCollector) -> None:
+            super().__init__()
+            self.allowed = allowed_user_ids
+            self.collector = collector
+            self._decoders: dict[int, discord.opus.Decoder] = {}
+            self._errors = 0
+
+        def wants_opus(self) -> bool:
+            return True  # we decrypt (DAVE) before decoding, so take the raw packets
+
+        def write(self, user, data) -> None:  # runs on the receive thread
+            if user is None or user.id not in self.allowed:
+                return
+            packet = getattr(data, "packet", None)
+            opus = getattr(data, "opus", None)
+            if not packet or not opus or opus == OPUS_SILENCE:
+                return
+            try:
+                opus = self._dave_decrypt(user.id, opus)
+                if opus is None:
+                    return
+                decoder = self._decoders.get(user.id)
+                if decoder is None:
+                    decoder = self._decoders[user.id] = discord.opus.Decoder()
+                pcm = decoder.decode(opus, fec=False)
+            except Exception as exc:
+                self._errors += 1
+                if self._errors in (1, 50, 500):
+                    log.warning("Couldn't decode received voice audio (%s errors so far): %s", self._errors, exc)
+                return
+            self.collector.add(user.id, pcm)
+
+        def _dave_decrypt(self, user_id: int, opus: bytes) -> bytes | None:
+            vc = self.voice_client
+            state = getattr(vc, "_connection", None)
+            session = getattr(state, "dave_session", None)
+            if session is None or not HAS_DAVEY or not getattr(session, "ready", False):
+                return opus  # channel isn't using E2EE right now
+            try:
+                return session.decrypt(user_id, davey.MediaType.audio, opus)
+            except Exception:
+                # During E2EE transitions Discord may briefly send unencrypted frames.
+                return opus if _looks_like_plain_opus(opus) else None
+
+        def cleanup(self) -> None:
+            self._decoders.clear()
+
+
+def _looks_like_plain_opus(opus: bytes) -> bool:
+    # DAVE frames end with a 0xFAFA magic marker; plain Opus frames don't.
+    return not opus.endswith(b"\xfa\xfa")
+
+
+class VoiceListener:
+    """Owns per-guild listening sessions and turns finished utterances into transcripts."""
+
+    def __init__(
+        self,
+        stt: STTProvider | None,
+        allowed_user_ids: frozenset[int],
+        *,
+        enabled: bool = True,
+        silence_seconds: float = 1.0,
+        min_speech_seconds: float = 0.5,
+        max_seconds: float = 25.0,
+        threshold: int = 350,
+        require_name: bool = False,
+        names: tuple[str, ...] = ("seris",),
+    ) -> None:
+        self.stt = stt
+        self.allowed = allowed_user_ids
+        self.enabled = enabled
+        self.require_name = require_name
+        self.names = tuple(n.lower() for n in names)
+        self._collector_args = dict(
+            silence_seconds=silence_seconds, min_speech_seconds=min_speech_seconds, max_seconds=max_seconds, threshold=threshold
+        )
+        self._sessions: dict[int, tuple[UtteranceCollector, asyncio.Task]] = {}
+        self._locks: dict[int, asyncio.Lock] = {}
+        self.on_transcript: TranscriptHandler | None = None
+
+    @property
+    def available(self) -> bool:
+        return self.unavailable_reason() is None
+
+    def unavailable_reason(self) -> str | None:
+        if not self.enabled:
+            return "listening is turned off (LISTEN_ENABLED=false)"
+        if not HAS_VOICE_RECV:
+            return "discord-ext-voice-recv is not installed"
+        if self.stt is None:
+            return "no speech-to-text provider (needs ELEVENLABS_API_KEY)"
+        if not self.allowed:
+            return "LISTEN_USER_IDS is empty"
+        if not _try_load_opus():
+            return "the Opus audio library (libopus) isn't installed on the host"
+        return None
+
+    def connect_class(self):
+        return voice_recv.VoiceRecvClient if self.available else discord.VoiceClient
+
+    def attach(self, guild: discord.Guild, vc: discord.VoiceClient) -> bool:
+        """Start listening on a fresh connection. Returns True if listening started."""
+        if not self.available or not HAS_VOICE_RECV or not isinstance(vc, voice_recv.VoiceRecvClient):
+            return False
+        self.detach(guild.id, vc)
+        collector = UtteranceCollector(**self._collector_args)
+        try:
+            vc.listen(ListenSink(self.allowed, collector))
+        except Exception:
+            log.exception("Couldn't start listening in guild %s", guild.id)
+            return False
+        task = asyncio.create_task(self._watch(guild, collector))
+        self._sessions[guild.id] = (collector, task)
+        log.info("Listening for %d user(s) in guild %s", len(self.allowed), guild.id)
+        return True
+
+    def detach(self, guild_id: int, vc: discord.VoiceClient | None = None) -> None:
+        session = self._sessions.pop(guild_id, None)
+        if session:
+            session[0].clear()
+            session[1].cancel()
+        if vc is not None and HAS_VOICE_RECV and isinstance(vc, voice_recv.VoiceRecvClient):
+            try:
+                if vc.is_listening():
+                    vc.stop_listening()
+            except Exception:
+                pass
+
+    def is_listening(self, guild_id: int) -> bool:
+        return guild_id in self._sessions
+
+    async def _watch(self, guild: discord.Guild, collector: UtteranceCollector) -> None:
+        while True:
+            await asyncio.sleep(0.15)
+            for user_id, pcm in collector.pop_finished():
+                asyncio.create_task(self._handle(guild, user_id, pcm))
+
+    async def _handle(self, guild: discord.Guild, user_id: int, pcm: bytes) -> None:
+        lock = self._locks.setdefault(guild.id, asyncio.Lock())
+        async with lock:  # one utterance at a time per server, in order
+            try:
+                assert self.stt is not None
+                wav = await asyncio.to_thread(pcm_to_wav_16k_mono, pcm)
+                text = await self.stt.transcribe(wav)
+            except STTError as exc:
+                log.warning("Speech-to-text failed: %s", exc)
+                return
+            except Exception:
+                log.exception("Speech-to-text crashed")
+                return
+            text = text.strip()
+            if not self.accept(text):
+                return
+            member = guild.get_member(user_id)
+            if member is None or self.on_transcript is None:
+                return
+            log.info("Heard %s in guild %s (%d chars)", user_id, guild.id, len(text))
+            try:
+                await self.on_transcript(guild, member, text)
+            except Exception:
+                log.exception("Failed to answer a voice message")
+
+    def accept(self, text: str) -> bool:
+        cleaned = text.strip(" .,!?…-").lower()
+        if len(cleaned) < 2:
+            return False
+        if cleaned in {"you", "thank you", "thanks for watching", "bye", "uh", "um", "hmm"}:
+            return False  # common transcription noise from tiny clips
+        if self.require_name and not any(n in cleaned for n in self.names):
+            return False
+        return True
+
+    async def close(self) -> None:
+        for gid in list(self._sessions):
+            self.detach(gid)
+        if self.stt:
+            await self.stt.close()
+
+
+def _try_load_opus() -> bool:
+    if discord.opus.is_loaded():
+        return True
+    try:
+        return bool(discord.opus._load_default())
+    except Exception:
+        return False
