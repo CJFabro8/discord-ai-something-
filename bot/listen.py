@@ -163,7 +163,8 @@ if HAS_VOICE_RECV:
             self._errors = 0
             self._announced: set[int] = set()
             self.stats: dict[str, int] = dict.fromkeys(
-                ("packets", "unknown_user", "other_users", "silence", "yours", "dave_failed", "decode_failed", "decoded", "loud"), 0
+                ("packets", "unknown_user", "other_users", "silence", "yours", "plain_frames", "dave_frames", "dave_ok",
+                 "dave_no_session", "dave_failed", "decode_failed", "decoded", "loud"), 0
             )
 
         def wants_opus(self) -> bool:
@@ -210,36 +211,52 @@ if HAS_VOICE_RECV:
                 stats["loud"] += 1
             if user_id not in self._announced:
                 self._announced.add(user_id)
-                log.info("Receiving mic audio from user %s (DAVE %s)", user_id, "on" if self._dave_ready() else "off")
+                log.info("Receiving mic audio from user %s (frame %d bytes, %s, DAVE %s)", user_id, len(opus),
+                         "E2EE" if _is_dave_frame(opus) else "plain", self.dave_status())
             self.collector.add(user_id, pcm)
 
-        def _dave_ready(self) -> bool:
-            session = getattr(getattr(self.voice_client, "_connection", None), "dave_session", None)
-            return bool(session is not None and getattr(session, "ready", False))
+        def _session(self):
+            return getattr(getattr(self.voice_client, "_connection", None), "dave_session", None)
+
+        def dave_status(self) -> str:
+            state = getattr(self.voice_client, "_connection", None)
+            session = self._session()
+            version = getattr(state, "dave_protocol_version", "?")
+            if session is None:
+                return f"protocol={version} session=none"
+            return f"protocol={version} ready={getattr(session, 'ready', '?')} status={getattr(session, 'status', '?')}"
 
         def _dave_decrypt(self, user_id: int, opus: bytes) -> bytes | None:
-            vc = self.voice_client
-            state = getattr(vc, "_connection", None)
-            session = getattr(state, "dave_session", None)
-            if session is None or not HAS_DAVEY or not getattr(session, "ready", False):
-                return opus  # channel isn't using E2EE right now
-            try:
-                return session.decrypt(user_id, davey.MediaType.audio, opus)
-            except Exception as exc:
-                # During E2EE transitions Discord may briefly send unencrypted frames.
-                if _looks_like_plain_opus(opus):
-                    return opus
-                if self.stats["dave_failed"] in (0, 100, 1000):
-                    log.warning("DAVE decryption failed for user %s: %s", user_id, exc)
+            """Undo DAVE end-to-end encryption if this frame is encrypted (decided per frame)."""
+            if not _is_dave_frame(opus):
+                self.stats["plain_frames"] += 1
+                return opus  # ordinary Opus (call isn't E2EE, or a passthrough frame)
+            self.stats["dave_frames"] += 1
+            session = self._session()
+            if session is None or not HAS_DAVEY:
+                self.stats["dave_no_session"] += 1
+                if self.stats["dave_no_session"] in (1, 200):
+                    log.warning("Got E2EE (DAVE) audio but there's no DAVE session (%s)", self.dave_status())
                 return None
+            try:
+                out = session.decrypt(user_id, davey.MediaType.audio, opus)
+            except Exception as exc:
+                self.stats["dave_failed"] += 1
+                if self.stats["dave_failed"] in (1, 100, 1000):
+                    log.warning("DAVE decryption failed for user %s (%s): %r", user_id, self.dave_status(), exc)
+                return None
+            out = bytes(out) if out is not None else None
+            if out:
+                self.stats["dave_ok"] += 1
+            return out or None
 
         def cleanup(self) -> None:
             self._decoders.clear()
 
 
-def _looks_like_plain_opus(opus: bytes) -> bool:
-    # DAVE frames end with a 0xFAFA magic marker; plain Opus frames don't.
-    return not opus.endswith(b"\xfa\xfa")
+def _is_dave_frame(opus: bytes) -> bool:
+    # DAVE end-to-end-encrypted frames end with the 0xFAFA magic marker; plain Opus frames don't.
+    return len(opus) > 12 and opus.endswith(b"\xfa\xfa")
 
 
 class VoiceListener:
@@ -340,11 +357,13 @@ class VoiceListener:
                 if stats != last_stats:
                     last_stats = stats
                     log.info(
-                        "Voice receive (guild %s): packets=%d yours=%d decoded=%d loud=%d | other_users=%d "
-                        "unknown_user=%d silence=%d dave_failed=%d decode_failed=%d",
+                        "Voice receive (guild %s): packets=%d yours=%d decoded=%d loud=%d | plain=%d e2ee=%d "
+                        "e2ee_ok=%d e2ee_failed=%d no_session=%d decode_failed=%d | other_users=%d unknown_user=%d "
+                        "silence=%d | DAVE %s",
                         guild.id, stats["packets"], stats["yours"], stats["decoded"], stats["loud"],
-                        stats["other_users"], stats["unknown_user"], stats["silence"],
-                        stats["dave_failed"], stats["decode_failed"],
+                        stats["plain_frames"], stats["dave_frames"], stats["dave_ok"], stats["dave_failed"],
+                        stats["dave_no_session"], stats["decode_failed"], stats["other_users"],
+                        stats["unknown_user"], stats["silence"], sink.dave_status(),
                     )
 
     async def _handle(self, guild: discord.Guild, user_id: int, pcm: bytes) -> None:
