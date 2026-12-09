@@ -33,6 +33,12 @@ class SerisTree(app_commands.CommandTree):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         bot = interaction.client
+        if interaction.guild is None and not bot.dm_allowed(interaction.user.id):
+            try:
+                await interaction.response.send_message("I only work inside servers.", ephemeral=True)
+            except discord.HTTPException:
+                pass
+            return False
         if not getattr(bot, "maintenance", False):
             return True
         if interaction.command and interaction.command.name == "status" and bot.can_toggle_maintenance(interaction.user.id):
@@ -119,6 +125,9 @@ class SerisBot(commands.Bot):
 
     def is_owner_id(self, user_id: int) -> bool:
         return user_id in self.owner_id_set
+
+    def dm_allowed(self, user_id: int) -> bool:
+        return user_id in self.settings.dm_allowed_user_ids
 
     def can_toggle_maintenance(self, user_id: int) -> bool:
         return self.is_owner_id(user_id) or user_id in self.settings.maintenance_user_ids
@@ -210,6 +219,8 @@ class SerisBot(commands.Bot):
             return
         if message.type not in (discord.MessageType.default, discord.MessageType.reply):
             return
+        if message.guild is None and not self.dm_allowed(message.author.id):
+            return  # DMs are disabled except for DM_ALLOWED_USER_IDS
         if await handle_text_command(self, message):
             return
         if self.maintenance:

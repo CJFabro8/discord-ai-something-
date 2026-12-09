@@ -2,7 +2,7 @@
 
 Seris is an AI companion for Discord. You talk to her like a person, not a command bot. She:
 
-- answers when you **@mention** her, **reply** to one of her messages, or **DM** her
+- answers when you **@mention** her or **reply** to one of her messages in a server (DMs are off for everyone except user `889978165055873134`)
 - keeps the **recent conversation** in mind and tells different people apart in a busy channel
 - builds a **long-term memory profile for each person** (preferences, things you've shared, recurring topics, how your friendship is going), stored permanently in SQLite
 - has a **personality you can edit** in plain text files, with no coding needed
@@ -237,6 +237,7 @@ Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.exam
 | `HUSBAND_USER_IDS` | `889978165055873134` | Who can use `husband mode on/off` |
 | `GOSSIP_GUILD_IDS` | — | Server(s) where Seris may talk about drama and other servers |
 | `GOSSIP_USER_IDS` | `889978165055873134` | User(s) she'll gossip with in DMs |
+| `DM_ALLOWED_USER_IDS` | `889978165055873134` | The only user(s) Seris answers in DMs; everyone else is ignored |
 | `OBSERVE_RETENTION_DAYS` | `14` | How long raw server messages are kept |
 | `DIGEST_RETENTION_DAYS` | `180` | How long server diary entries are kept |
 | `DIGEST_MIN_MESSAGES` | `25` | New messages needed before a server gets a new diary entry (or 6 hours with at least 5) |
@@ -279,7 +280,7 @@ Secrets are never printed. The logger hides the token and keys even if an error 
 
 - **Mention her:** `@Seris what should I watch tonight?`
 - **Reply** to any of her messages to continue the thread.
-- **DM her.** Anything she learns in DMs is marked private 🔒 and **never** used in servers.
+- **DMs are disabled.** Seris only works inside servers. DMs and slash commands sent to her in DMs are ignored (slash commands reply "I only work inside servers"). The **only exception** is user `889978165055873134` (`DM_ALLOWED_USER_IDS`), who can still DM her normally. Anything she learns in those DMs is marked private 🔒 and **never** used in servers.
 - Several people can talk to her in the same channel. Each person has their own memories and relationship.
 
 ### Server awareness and gossip
@@ -489,7 +490,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 47 tests passing:**
+**Tested automatically in this repository (no credentials needed), 48 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
@@ -499,6 +500,7 @@ pytest                      # run the tests
 - ElevenLabs client against a fake server (audio download, voice-not-found error, voice list), speech text clean-up and chunking
 - **FFmpeg → Opus decoding** with the exact audio source used for voice playback
 - Chat commands: husband mode limited to its one user and changing the prompt, maintenance on/off permissions, persistence across restarts, and silence during maintenance
+- DMs: ignored for everyone (no AI replies, no chat commands) except the allowed user
 - Server awareness: recording, skipping bots and age-restricted channels, deleting removed messages, diary summaries, expiry, and gossip being limited to the gossip server and DMs with the gossip user
 - Upgrading an existing database to the new schema while keeping its data and ID
 - Building the real bot object and **all slash commands serialised** exactly as they'd be sent to Discord, with the correct intents

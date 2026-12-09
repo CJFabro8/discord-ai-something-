@@ -94,6 +94,7 @@ class Settings:
     chat_channel_ids: frozenset[int]
     husband_user_ids: frozenset[int]
     maintenance_user_ids: frozenset[int]
+    dm_allowed_user_ids: frozenset[int]
     gossip_guild_ids: frozenset[int]
     gossip_user_ids: frozenset[int]
     observe_retention_days: int
@@ -207,6 +208,7 @@ def load_settings(load_dotenv_file: bool = True) -> Settings:
         chat_channel_ids=_id_list("CHAT_CHANNEL_IDS"),
         husband_user_ids=_id_list("HUSBAND_USER_IDS", DEFAULT_HUSBAND_ID),
         maintenance_user_ids=_id_list("MAINTENANCE_USER_IDS", DEFAULT_HUSBAND_ID),
+        dm_allowed_user_ids=_id_list("DM_ALLOWED_USER_IDS", DEFAULT_HUSBAND_ID),
         gossip_guild_ids=_id_list("GOSSIP_GUILD_IDS"),
         gossip_user_ids=_id_list("GOSSIP_USER_IDS", DEFAULT_HUSBAND_ID),
         observe_retention_days=_int("OBSERVE_RETENTION_DAYS", 14, 1, 365),
