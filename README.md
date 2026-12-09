@@ -277,6 +277,7 @@ Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.exam
 | `VOICE_STREAMING` | `true` | Start speaking the first sentence before the whole reply is written |
 | `VOICE_TTS_MODEL` | `eleven_flash_v2_5` | ElevenLabs model for speech in calls (fastest) |
 | `VOICE_MAX_TOKENS` | `220` | Maximum reply length in calls |
+| `VOICE_REPLY_COOLDOWN_SECONDS` | `1.0` | After she stops talking, how long to wait before taking the next voice request |
 | `LISTEN_THRESHOLD` | `350` | Mic loudness needed to count as speech |
 | `STT_MODEL` | `scribe_v1` | ElevenLabs speech-to-text model |
 | `STT_LANGUAGE` | `en` | Voice transcription language (`auto` to detect) |
@@ -388,6 +389,8 @@ Seris joins voice **undeafened**, so she can hear the channel. For the user(s) i
 - Call speech uses ElevenLabs' fastest model, **Flash v2.5** (`VOICE_TTS_MODEL`). Voice messages keep the higher-quality `ELEVENLABS_MODEL`.
 - Your screen snapshot is only included when you seem to be asking about it ("look at this", "what do you think").
 - The console logs `Voice reply: first audio queued after X s` so you can see the timing.
+
+**Request cooldown:** she finishes before taking the next request. Anything you say while she's working on an answer or talking, or within `VOICE_REPLY_COOLDOWN_SECONDS` (default 1) after she stops, is ignored rather than queued. While she's talking, a mention in the voice text channel gets a ⏳ reaction, and `/speak` replies "let me finish talking first". `/voice stop` cuts her off.
 
 If she cuts you off mid-thought, raise `LISTEN_SILENCE_SECONDS` to `1.0`. If you prefer her richer voice in calls over speed, set `VOICE_TTS_MODEL=eleven_multilingual_v2`.
 
@@ -585,7 +588,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 86 tests passing:**
+**Tested automatically in this repository (no credentials needed), 89 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts

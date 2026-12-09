@@ -135,6 +135,7 @@ class Settings:
     voice_tts_model: str
     voice_max_tokens: int
     voice_streaming: bool
+    voice_reply_cooldown: float
     listen_threshold: int
     stt_model: str
     stt_language: str | None
@@ -270,6 +271,7 @@ def load_settings(load_dotenv_file: bool = True) -> Settings:
         voice_tts_model=_get("VOICE_TTS_MODEL", "eleven_flash_v2_5"),
         voice_max_tokens=_int("VOICE_MAX_TOKENS", 220, 30, 4000),
         voice_streaming=_bool("VOICE_STREAMING", True),
+        voice_reply_cooldown=_float("VOICE_REPLY_COOLDOWN_SECONDS", 1.0, 0.0, 30.0),
         listen_threshold=_int("LISTEN_THRESHOLD", 350, 0, 10000),
         stt_model=_get("STT_MODEL", "scribe_v1"),
         stt_language=(None if (_get("STT_LANGUAGE", "en") or "").lower() in ("auto", "") else _get("STT_LANGUAGE", "en")),

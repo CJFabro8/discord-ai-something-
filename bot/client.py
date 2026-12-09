@@ -98,6 +98,7 @@ class SerisBot(commands.Bot):
             names=tuple({"seris", personalities.get(None).name.lower()}),
         )
         self.listener.on_transcript = self._on_voice_transcript
+        self.listener.is_busy = lambda gid: self.voice.is_busy(gid, self.settings.voice_reply_cooldown)
         if settings.listen_enabled:
             from bot import dave_fix
 
@@ -300,7 +301,16 @@ class SerisBot(commands.Bot):
             vc = self.voice.voice_client(guild)
             in_same_vc = bool(author_voice and author_voice.channel and vc and author_voice.channel.id == vc.channel.id)
             speak_aloud = bool(gs.get("autospeak", 1)) and (message.channel.id == linked or in_same_vc)
+            if speak_aloud and self.voice.is_busy(guild.id, self.settings.voice_reply_cooldown):
+                # Request cooldown: let her finish what she's saying before taking another spoken request.
+                try:
+                    await message.add_reaction("⏳")
+                except discord.HTTPException:
+                    pass
+                return
 
+        if speak_aloud and guild is not None:
+            self.voice.begin_reply(guild.id)
         try:
             async with message.channel.typing():
                 images = await self._images_for(message)
@@ -315,9 +325,13 @@ class SerisBot(commands.Bot):
                     images=images,
                 )
         except AIError as exc:
+            if speak_aloud and guild is not None:
+                self.voice.end_reply(guild.id)
             await self._safe_reply(message, f"*{exc}*")
             return
         except Exception:
+            if speak_aloud and guild is not None:
+                self.voice.end_reply(guild.id)
             log.exception("Failed to generate a reply")
             await self._safe_reply(message, "*Something went wrong on my end. Please try again.*")
             return
@@ -330,6 +344,8 @@ class SerisBot(commands.Bot):
                 await self.voice.speak(guild, result.text, voice_id=voice_id, model=self.settings.voice_tts_model)
             except VoiceError as exc:
                 log.info("Not speaking reply: %s", exc)
+            finally:
+                self.voice.end_reply(guild.id)
 
     async def _on_voice_transcript(self, guild: discord.Guild, member: discord.Member, text: str) -> None:
         """Someone allowed spoke in voice: reply in the linked text channel and out loud."""
@@ -359,20 +375,24 @@ class SerisBot(commands.Bot):
                 log.info("Couldn't speak voice reply: %s", exc)
 
         streaming = self.settings.voice_streaming
-        result = await self.conversation.respond(
-            author=member,
-            guild=guild,
-            channel_id=channel_id or vc.channel.id,
-            text=text,
-            source="voice",
-            voice_mode=True,
-            bot_user_id=self.user.id if self.user else None,
-            images=self._screen_images(guild.id, member.id) if mentions_screen(text) else None,
-            on_sentence=speak_sentence if streaming else None,
-            max_tokens=self.settings.voice_max_tokens,
-        )
-        if not streaming:
-            await speak_sentence(result.text)
+        self.voice.begin_reply(guild.id)
+        try:
+            result = await self.conversation.respond(
+                author=member,
+                guild=guild,
+                channel_id=channel_id or vc.channel.id,
+                text=text,
+                source="voice",
+                voice_mode=True,
+                bot_user_id=self.user.id if self.user else None,
+                images=self._screen_images(guild.id, member.id) if mentions_screen(text) else None,
+                on_sentence=speak_sentence if streaming else None,
+                max_tokens=self.settings.voice_max_tokens,
+            )
+            if not streaming:
+                await speak_sentence(result.text)
+        finally:
+            self.voice.end_reply(guild.id)
         log.info(
             "Voice reply: first audio queued after %.1fs, full reply after %.1fs",
             first_spoken[0] if first_spoken else -1, time.monotonic() - started,

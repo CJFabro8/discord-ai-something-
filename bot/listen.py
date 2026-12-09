@@ -149,6 +149,13 @@ class UtteranceCollector:
         with self._lock:
             self._buffers.clear()
 
+    def discard_all(self) -> bool:
+        """Drop any audio collected so far. Returns True if real speech was discarded."""
+        with self._lock:
+            had_speech = any(u.voiced_seconds >= self.min_speech_seconds for u in self._buffers.values())
+            self._buffers.clear()
+        return had_speech
+
 
 if HAS_VOICE_RECV:
 
@@ -265,6 +272,9 @@ def _is_dave_frame(opus: bytes) -> bool:
     return len(opus) > 12 and opus.endswith(b"\xfa\xfa")
 
 
+_UNLOCKED = asyncio.Lock()
+
+
 class VoiceListener:
     """Owns per-guild listening sessions and turns finished utterances into transcripts."""
 
@@ -293,6 +303,8 @@ class VoiceListener:
         self._sessions: dict[int, tuple[UtteranceCollector, asyncio.Task]] = {}
         self._locks: dict[int, asyncio.Lock] = {}
         self.on_transcript: TranscriptHandler | None = None
+        # Set by the bot: returns True while Seris is replying/talking (or just finished) in a guild.
+        self.is_busy: Callable[[int], bool] = lambda guild_id: False
 
     @property
     def available(self) -> bool:
@@ -355,6 +367,12 @@ class VoiceListener:
         last_stats: dict[str, int] = {}
         while True:
             await asyncio.sleep(0.15)
+            if self.is_busy(guild.id) or self._locks.get(guild.id, _UNLOCKED).locked():
+                # Let her finish: anything said while she's thinking/talking (or right after) is dropped,
+                # instead of piling up replies.
+                if collector.discard_all():
+                    log.info("Ignored speech in guild %s: still replying/talking", guild.id)
+                continue
             for user_id, pcm in collector.pop_finished():
                 asyncio.create_task(self._handle(guild, user_id, pcm))
             now = time.monotonic()
