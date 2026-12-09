@@ -146,7 +146,8 @@ class ConversationService:
             recent_user = [h.content for h in history if h.user_id == author.id][-3:]
             query = " ".join(recent_user + [text])
             memories = await self.store.retrieve(author.id, query, self.settings.memory_top_k, include_private=is_dm)
-            speaker = SpeakerContext(author.id, display_name, user_row, memories)
+            husband = author.id in self.settings.husband_user_ids and await self.store.husband_mode(author.id)
+            speaker = SpeakerContext(author.id, display_name, user_row, memories, husband_mode=husband)
             location = "a private DM" if is_dm else f"the server '{guild.name}'"
             messages = build_messages(
                 personality, speaker, history, location=location, voice_mode=voice_mode, bot_user_id=bot_user_id

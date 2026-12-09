@@ -41,7 +41,7 @@ This guide assumes you're doing everything **from an iPhone**. Each step is labe
 ✅ All of this is already in the repository:
 
 - The complete bot (`bot/` folder): Discord chat, slash commands, LiteRouter AI client, SQLite memory, ElevenLabs speech, real voice-channel playback
-- The default personality, Seris (`config/personalities/seris.toml`), plus an example alternative called Noct
+- The default personality, Seris (`config/personalities/seris.toml`), modelled on **syr**, the original inspiration: lowercase, deadpan, smug, calls people "babe", playfully contemptuous, but gives accurate, detailed answers to real questions. There's also an example alternative called Noct
 - `requirements.txt`, the list of Python packages the host installs
 - `main.py`, the startup file to point the hosting panel at
 - `start.sh` (an optional launcher script) and a `Dockerfile` for hosts that build from one
@@ -233,7 +233,9 @@ Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.exam
 | `BACKUP_DIR` | `<database folder>/backups` | Where automatic backups go |
 | `BACKUP_KEEP` | `7` | How many automatic backups to keep (`0` turns them off) |
 | `BACKUP_INTERVAL_HOURS` | `24` | How often to back up (`0` turns it off) |
-| `BOT_OWNER_IDS` | *(app owner)* | Comma-separated user IDs allowed to run `/memory backup` |
+| `BOT_OWNER_IDS` | *(app owner)* | Comma-separated user IDs allowed to run `/memory backup` and toggle maintenance |
+| `HUSBAND_USER_IDS` | `889978165055873134` | Who can use `husband mode on/off` |
+| `MAINTENANCE_USER_IDS` | `889978165055873134` | Extra users (besides owners) who can use `seris maintenance on/off` |
 | `DEV_GUILD_ID` | — | A server ID where slash commands update instantly |
 | `CHAT_CHANNEL_IDS` | — | Channel IDs where Seris answers **every** message, with no mention needed |
 | `DEFAULT_PERSONALITY` | `seris` | The personality file used by default |
@@ -286,7 +288,23 @@ Voice and text share **the same conversation history**: things said through `/sp
 
 > **About listening:** Seris **speaks** in voice channels. She doesn't yet **listen** to people talking (speech-to-text). discord.py has no built-in support for receiving voice audio, and it would need an extra speech-recognition service. For now you talk to her by typing (or with `/speak`) and she answers out loud. The code keeps voice output modular so listening can be added later.
 
-### Commands
+### Chat commands (just type them, no slash)
+
+| Type this | Who can use it | What it does |
+|---|---|---|
+| `seris help` | everyone | Lists all commands |
+| `husband mode on` | **only user `889978165055873134`** | Seris treats you as her husband: warm, affectionate and loyal (still in her voice, still wholesome). Everyone else gets normal Seris |
+| `husband mode off` | only that user | Back to normal |
+| `husband mode status` | only that user | Shows whether it's on |
+| `seris maintenance on` | bot owners and user `889978165055873134` | **Switches the bot off**: she leaves voice, ignores all messages, slash commands reply "under maintenance", and her status turns red (Do Not Disturb). Owners can still use `/status` |
+| `seris maintenance off` | same | Switches the bot back on |
+
+- Capital letters, a leading @mention and trailing punctuation don't matter (`@Seris Husband mode on!` works).
+- Both switches are saved in the database, so they **survive restarts**. If the bot is restarted during maintenance, it stays off until someone types `seris maintenance off`.
+- Anyone else who types these gets a short refusal (or no reply at all during maintenance) and nothing changes.
+- To change who's allowed, set `HUSBAND_USER_IDS` / `MAINTENANCE_USER_IDS` (comma-separated user IDs).
+
+### Slash commands
 
 | Command | What it does |
 |---|---|
@@ -407,6 +425,7 @@ bot/
   client.py              Discord client: events, mentions/replies, wiring
   chat.py                conversation pipeline (shared by text, /speak, voice)
   commands.py            slash commands
+  text_commands.py       typed chat commands (husband mode, maintenance, help)
   ai.py                  LiteRouter client (retries, rate limits), prompt builder,
                          memory extractor
   memory.py              SQLite-backed history + long-term memory + retrieval
@@ -444,7 +463,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 38 tests passing:**
+**Tested automatically in this repository (no credentials needed), 43 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
@@ -453,6 +472,8 @@ pytest                      # run the tests
 - A full conversation run (user message → reply → memory extraction → the memory being used in the next prompt) against the fake server
 - ElevenLabs client against a fake server (audio download, voice-not-found error, voice list), speech text clean-up and chunking
 - **FFmpeg → Opus decoding** with the exact audio source used for voice playback
+- Chat commands: husband mode limited to its one user and changing the prompt, maintenance on/off permissions, persistence across restarts, and silence during maintenance
+- Upgrading an existing database to the new schema while keeping its data and ID
 - Building the real bot object and **all slash commands serialised** exactly as they'd be sent to Discord, with the correct intents
 - Real startup: missing storage gives exit code 3. With valid storage the database is created, personalities load, and when Discord can't be reached it retries with backoff
 - Idle memory use measured at about 50 MB

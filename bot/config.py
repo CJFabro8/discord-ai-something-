@@ -19,6 +19,11 @@ REQUIRED_CORE = ("DISCORD_TOKEN", "LITEROUTER_API_KEY", "LITEROUTER_BASE_URL", "
 REQUIRED_VOICE = ("ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID")
 
 
+# The only Discord user allowed to use "husband mode" (and, with bot owners,
+# maintenance mode) unless overridden by HUSBAND_USER_IDS / MAINTENANCE_USER_IDS.
+DEFAULT_HUSBAND_ID = "889978165055873134"
+
+
 class ConfigError(Exception):
     """Raised when configuration is missing or invalid."""
 
@@ -68,8 +73,8 @@ def _bool(name: str, default: bool) -> bool:
     return raw.lower() in {"1", "true", "yes", "on", "y"}
 
 
-def _id_list(name: str) -> frozenset[int]:
-    raw = _get(name, "") or ""
+def _id_list(name: str, default: str = "") -> frozenset[int]:
+    raw = _get(name, default) or ""
     ids: set[int] = set()
     for part in raw.replace(";", ",").split(","):
         part = part.strip()
@@ -87,6 +92,8 @@ class Settings:
     discord_token: str
     owner_ids: frozenset[int]
     chat_channel_ids: frozenset[int]
+    husband_user_ids: frozenset[int]
+    maintenance_user_ids: frozenset[int]
     dev_guild_id: int | None
 
     # LiteRouter (OpenAI-compatible)
@@ -193,6 +200,8 @@ def load_settings(load_dotenv_file: bool = True) -> Settings:
         discord_token=_get("DISCORD_TOKEN"),
         owner_ids=_id_list("BOT_OWNER_IDS"),
         chat_channel_ids=_id_list("CHAT_CHANNEL_IDS"),
+        husband_user_ids=_id_list("HUSBAND_USER_IDS", DEFAULT_HUSBAND_ID),
+        maintenance_user_ids=_id_list("MAINTENANCE_USER_IDS", DEFAULT_HUSBAND_ID),
         dev_guild_id=int(dev_guild) if dev_guild else None,
         literouter_api_key=_get("LITEROUTER_API_KEY"),
         literouter_base_url=base_url,

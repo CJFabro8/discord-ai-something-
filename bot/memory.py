@@ -409,3 +409,21 @@ class MemoryStore:
             c.execute(f"UPDATE guild_settings SET {sets}, updated_at=? WHERE guild_id=?", (*changes.values(), now, guild_id))
 
         await self.db.run(_do)
+
+    # ------------------------------------------------------------------ flags
+    async def get_flag(self, key: str, default: str | None = None) -> str | None:
+        row = await self.db.fetchone("SELECT value FROM flags WHERE key=?", (key,))
+        return row["value"] if row else default
+
+    async def set_flag(self, key: str, value: str | None) -> None:
+        if value is None:
+            await self.db.execute("DELETE FROM flags WHERE key=?", (key,))
+        else:
+            await self.db.execute(
+                """INSERT INTO flags(key, value, updated_at) VALUES (?, ?, ?)
+                   ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at""",
+                (key, value, time.time()),
+            )
+
+    async def husband_mode(self, user_id: int) -> bool:
+        return await self.get_flag(f"husband_mode:{user_id}") == "1"
