@@ -97,6 +97,10 @@ class SerisBot(commands.Bot):
             names=tuple({"seris", personalities.get(None).name.lower()}),
         )
         self.listener.on_transcript = self._on_voice_transcript
+        if settings.listen_enabled:
+            from bot import dave_fix
+
+            dave_fix.install()
         self.media = ElevenLabsMedia(settings.elevenlabs_api_key) if (settings.elevenlabs_api_key and settings.media_enabled) else None
         self._media_last: dict[int, float] = {}
         self.voice = VoiceManager(
@@ -122,6 +126,10 @@ class SerisBot(commands.Bot):
         await self.add_cog(SerisCommands(self))
         self.voice.start()
         self.maintenance = (await self.store.get_flag(MAINTENANCE_FLAG)) == "1"
+        for uid in self.settings.listen_user_ids:
+            value = await self.store.get_flag(f"listen_require_name:{uid}")
+            if value is not None:
+                self.listener.name_required_for[uid] = value == "1"
         if self.maintenance:
             log.warning("Starting in MAINTENANCE mode (type 'seris maintenance off' to enable the bot)")
         try:

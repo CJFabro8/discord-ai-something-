@@ -352,9 +352,13 @@ Seris joins voice **undeafened**, so she can hear the channel. For the user(s) i
 2. Speak normally. When you pause for about a second, she transcribes what you said, replies out loud, and posts the exchange in the text channel where you ran `/join` (`🎙️ you: … / Seris: …`).
 3. Everyone else's audio is ignored and never transcribed or stored.
 
+**Encryption fix:** discord.py 2.7.1 joins Discord's end-to-end voice encryption (DAVE) group but never activates the decryption keys. Its own code notes "the session should be signaled too". `bot/dave_fix.py` adds that missing step, so Seris can decrypt your mic audio.
+
 How it works: [`discord-ext-voice-recv`](https://github.com/imayhaveborkedit/discord-ext-voice-recv) receives the audio. Seris removes Discord's end-to-end voice encryption (DAVE) using discord.py's own session, decodes the Opus audio, detects when you stop talking, and sends the clip to **ElevenLabs Speech-to-Text (Scribe)**. That uses your existing ElevenLabs key, so there's no new account. It costs ElevenLabs credits per minute of your speech.
 
-Settings: `LISTEN_REQUIRE_NAME=true` makes her answer only when you say "Seris", which is useful if you also talk to other people in VC. `LISTEN_SILENCE_SECONDS` sets how long a pause ends your sentence (default 1.0). `LISTEN_THRESHOLD` sets the mic loudness needed to count as speech (raise it if background noise sets her off). `LISTEN_ENABLED=false` turns listening off.
+**Say-her-name toggle (just type it in chat):** `wake word off` means she answers everything you say in voice (this is the default). `wake word on` means she only answers when you say "Seris". `wake word status` shows which is set. Only the listening user can change this, and it's saved across restarts.
+
+Settings: `LISTEN_REQUIRE_NAME=true` sets the default to "only when you say Seris", which is useful if you also talk to other people in VC. `LISTEN_SILENCE_SECONDS` sets how long a pause ends your sentence (default 1.0). `LISTEN_THRESHOLD` sets the mic loudness needed to count as speech (raise it if background noise sets her off). `LISTEN_ENABLED=false` turns listening off.
 
 > ⚠️ **Honest status:** listening uses a third-party receive library that's still a pre-release, plus a DAVE decryption step I wrote and tested with simulated packets. I couldn't test it in a real voice channel from here. If she joins and speaks but never reacts to your voice, check `/voice info` (it shows the listening status) and the console logs. Text, `/speak` and spoken replies keep working either way.
 
@@ -506,6 +510,7 @@ bot/
   personality.py         loads config/personalities/*.toml
   voice.py               voice channels: join/leave/queue/playback/idle-leave
   listen.py              voice receive: DAVE decrypt, Opus decode, end-of-speech detection
+  dave_fix.py            activates DAVE decryption keys (missing step in discord.py 2.7.1)
   stt.py                 speech-to-text (ElevenLabs Scribe)
   media.py               voice messages, songs (ElevenLabs Music), sound effects
   tts/
@@ -539,7 +544,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 72 tests passing:**
+**Tested automatically in this repository (no credentials needed), 74 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts

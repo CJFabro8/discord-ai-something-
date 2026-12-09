@@ -194,8 +194,7 @@ if HAS_VOICE_RECV:
             try:
                 decrypted = self._dave_decrypt(user_id, opus)
                 if decrypted is None:
-                    stats["dave_failed"] += 1
-                    return
+                    return  # counted in _dave_decrypt
                 decoder = self._decoders.get(user_id)
                 if decoder is None:
                     decoder = self._decoders[user_id] = discord.opus.Decoder()
@@ -243,7 +242,14 @@ if HAS_VOICE_RECV:
             except Exception as exc:
                 self.stats["dave_failed"] += 1
                 if self.stats["dave_failed"] in (1, 100, 1000):
-                    log.warning("DAVE decryption failed for user %s (%s): %r", user_id, self.dave_status(), exc)
+                    detail = ""
+                    try:
+                        st = session.get_decryption_stats(user_id)
+                        if st is not None:
+                            detail = f" missing_keys={st.missing_keys} invalid_nonces={st.invalid_nonces} passthroughs={st.passthroughs}"
+                    except Exception:
+                        pass
+                    log.warning("DAVE decryption failed for user %s (%s%s): %r", user_id, self.dave_status(), detail, exc)
                 return None
             out = bytes(out) if out is not None else None
             if out:
@@ -278,7 +284,8 @@ class VoiceListener:
         self.stt = stt
         self.allowed = allowed_user_ids
         self.enabled = enabled
-        self.require_name = require_name
+        self.require_name = require_name  # default for everyone
+        self.name_required_for: dict[int, bool] = {}  # per-user override (set with "wake word on/off")
         self.names = tuple(n.lower() for n in names)
         self._collector_args = dict(
             silence_seconds=silence_seconds, min_speech_seconds=min_speech_seconds, max_seconds=max_seconds, threshold=threshold
@@ -381,7 +388,7 @@ class VoiceListener:
                 return
             text = text.strip()
             log.info("Transcribed %.1fs of speech from %s: %d chars", len(pcm) / (SAMPLE_RATE * CHANNELS * SAMPLE_WIDTH), user_id, len(text))
-            if not self.accept(text):
+            if not self.accept(text, user_id):
                 log.info("Ignored transcript (empty, noise, or name not said)")
                 return
             member = guild.get_member(user_id)
@@ -399,13 +406,18 @@ class VoiceListener:
             except Exception:
                 log.exception("Failed to answer a voice message")
 
-    def accept(self, text: str) -> bool:
+    def needs_name(self, user_id: int | None) -> bool:
+        if user_id is not None and user_id in self.name_required_for:
+            return self.name_required_for[user_id]
+        return self.require_name
+
+    def accept(self, text: str, user_id: int | None = None) -> bool:
         cleaned = text.strip(" .,!?…-").lower()
         if len(cleaned) < 2:
             return False
         if cleaned in {"you", "thank you", "thanks for watching", "bye", "uh", "um", "hmm"}:
             return False  # common transcription noise from tiny clips
-        if self.require_name and not any(n in cleaned for n in self.names):
+        if self.needs_name(user_id) and not any(n in cleaned for n in self.names):
             return False
         return True
 
