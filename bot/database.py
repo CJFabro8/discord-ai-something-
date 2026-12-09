@@ -29,7 +29,7 @@ from typing import Any, Callable, Iterable, TypeVar
 log = logging.getLogger(__name__)
 T = TypeVar("T")
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -110,6 +110,60 @@ CREATE TABLE IF NOT EXISTS guild_settings (
     autospeak    INTEGER NOT NULL DEFAULT 1,
     updated_at   REAL NOT NULL
 );
+"""
+
+
+_SCHEMA_V3 = """
+-- Messages seen in servers where observation is switched on (/observe on).
+-- Short-lived: pruned after OBSERVE_RETENTION_DAYS; deleted Discord messages are removed.
+CREATE TABLE IF NOT EXISTS observed_messages (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id   INTEGER NOT NULL UNIQUE,
+    guild_id     INTEGER NOT NULL,
+    guild_name   TEXT NOT NULL,
+    channel_id   INTEGER NOT NULL,
+    channel_name TEXT NOT NULL,
+    user_id      INTEGER NOT NULL,
+    author_name  TEXT NOT NULL,
+    content      TEXT NOT NULL,
+    created_at   REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_observed_guild ON observed_messages(guild_id, id);
+CREATE INDEX IF NOT EXISTS idx_observed_channel ON observed_messages(channel_id, id);
+CREATE INDEX IF NOT EXISTS idx_observed_user ON observed_messages(user_id);
+CREATE INDEX IF NOT EXISTS idx_observed_time ON observed_messages(created_at);
+CREATE VIRTUAL TABLE IF NOT EXISTS observed_fts USING fts5(
+    content, content='observed_messages', content_rowid='id', tokenize='porter unicode61'
+);
+CREATE TRIGGER IF NOT EXISTS observed_ai AFTER INSERT ON observed_messages BEGIN
+    INSERT INTO observed_fts(rowid, content) VALUES (new.id, new.content);
+END;
+CREATE TRIGGER IF NOT EXISTS observed_ad AFTER DELETE ON observed_messages BEGIN
+    INSERT INTO observed_fts(observed_fts, rowid, content) VALUES ('delete', old.id, old.content);
+END;
+
+-- Long-term summaries of what happened in each server (events, drama, running jokes).
+CREATE TABLE IF NOT EXISTS server_digests (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id     INTEGER NOT NULL,
+    guild_name   TEXT NOT NULL,
+    summary      TEXT NOT NULL,
+    drama        INTEGER NOT NULL DEFAULT 0,
+    period_start REAL NOT NULL,
+    period_end   REAL NOT NULL,
+    created_at   REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_digests_guild ON server_digests(guild_id, period_end DESC);
+CREATE INDEX IF NOT EXISTS idx_digests_time ON server_digests(period_end DESC);
+CREATE VIRTUAL TABLE IF NOT EXISTS digests_fts USING fts5(
+    summary, content='server_digests', content_rowid='id', tokenize='porter unicode61'
+);
+CREATE TRIGGER IF NOT EXISTS digests_ai AFTER INSERT ON server_digests BEGIN
+    INSERT INTO digests_fts(rowid, summary) VALUES (new.id, new.summary);
+END;
+CREATE TRIGGER IF NOT EXISTS digests_ad AFTER DELETE ON server_digests BEGIN
+    INSERT INTO digests_fts(digests_fts, rowid, summary) VALUES ('delete', old.id, old.summary);
+END;
 """
 
 
@@ -256,7 +310,19 @@ class Database:
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
-        # Future migrations: `if version < 3: ...`
+        if version < 3:
+            # v3: server observation (what happens in servers) + long-term server digests.
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for statement in _split_sql(_SCHEMA_V3):
+                    conn.execute(statement)
+                conn.execute("PRAGMA user_version=3")
+                conn.execute("COMMIT")
+                log.info("Migrated database schema to v3")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        # Future migrations: `if version < 4: ...`
 
     async def close(self) -> None:
         if self._conn is None:

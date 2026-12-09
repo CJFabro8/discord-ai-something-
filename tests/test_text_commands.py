@@ -97,3 +97,47 @@ async def test_normal_messages_not_treated_as_commands(bot):
     assert not await handle_text_command(bot, FakeMessage(STRANGER, "help"))  # bare 'help' needs a mention
     m = FakeMessage(STRANGER, "seris help")
     assert await handle_text_command(bot, m) and "Chat commands" in m.replies[0]
+
+
+async def test_dms_ignored_except_allowed_user(bot):
+    calls = []
+
+    async def fake_respond(**kwargs):
+        calls.append(kwargs)
+        raise RuntimeError("stop here")
+
+    bot.conversation.respond = fake_respond
+    bot._connection.user = SimpleNamespace(id=BOT_ID)
+
+    def dm(author_id, content):
+        m = FakeMessage(author_id, content, guild=False)
+        m.author.bot = False
+        m.webhook_id = None
+        m.type = __import__("discord").MessageType.default
+        m.mentions = []
+        m.attachments = []
+        m.stickers = []
+        m.role_mentions = []
+        m.channel_mentions = []
+        m.reference = None
+        m.id = 1
+
+        class _Typing:
+            async def __aenter__(self):
+                return None
+
+            async def __aexit__(self, *a):
+                return False
+
+        m.channel = SimpleNamespace(id=5, typing=lambda: _Typing())
+        return m
+
+    stranger = dm(STRANGER, "seris help")
+    await bot.on_message(stranger)
+    assert stranger.replies == [] and calls == []  # no commands, no AI in DMs
+    await bot.on_message(dm(STRANGER, "hey seris"))
+    assert calls == []
+
+    await bot.on_message(dm(HUSBAND, "hey seris"))
+    assert len(calls) == 1 and calls[0]["guild"] is None  # allowed user still gets DMs
+    assert bot.dm_allowed(HUSBAND) and not bot.dm_allowed(STRANGER)

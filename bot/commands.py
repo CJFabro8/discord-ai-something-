@@ -396,6 +396,14 @@ class SerisCommands(commands.Cog):
             ),
             inline=False,
         )
+        obs = await bot.observer.store.stats()
+        gossip_here = bot.observer.gossip_allowed(interaction.guild_id, interaction.user.id)
+        embed.add_field(
+            name="Server awareness",
+            value=f"{obs['observed']} recent messages from {obs['servers']} servers · {obs['digests']} server diary entries\n"
+            f"Gossip allowed here: {'yes' if gossip_here else 'no'}",
+            inline=False,
+        )
         mine = await bot.store.count_memories(interaction.user.id)
         embed.add_field(name="You", value=f"I have {mine} memories about you.", inline=False)
         embed.set_footer(text=f"Personality: {personality.key} · Python {platform.python_version()} · discord.py {discord.__version__}")

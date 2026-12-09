@@ -82,7 +82,9 @@ class ConversationService:
         store: MemoryStore,
         personalities: PersonalityManager,
         extractor: MemoryExtractor,
+        observer=None,
     ) -> None:
+        self.observer = observer
         self.settings = settings
         self.ai = ai
         self.store = store
@@ -124,6 +126,7 @@ class ConversationService:
         source: str = "text",
         voice_mode: bool = False,
         bot_user_id: int | None = None,
+        message_id: int | None = None,
     ) -> ReplyResult:
         is_dm = guild is None
         scope = scope_for(channel_id, author.id, is_dm)
@@ -149,8 +152,18 @@ class ConversationService:
             husband = author.id in self.settings.husband_user_ids and await self.store.husband_mode(author.id)
             speaker = SpeakerContext(author.id, display_name, user_row, memories, husband_mode=husband)
             location = "a private DM" if is_dm else f"the server '{guild.name}'"
+            server_context, gossip = "", False
+            if self.observer is not None:
+                server_context, gossip = await self.observer.context_for(
+                    guild_id=guild.id if guild else None,
+                    channel_id=channel_id,
+                    user_id=author.id,
+                    query=query,
+                    exclude_message_id=message_id,
+                )
             messages = build_messages(
-                personality, speaker, history, location=location, voice_mode=voice_mode, bot_user_id=bot_user_id
+                personality, speaker, history, location=location, voice_mode=voice_mode, bot_user_id=bot_user_id,
+                server_context=server_context, gossip_allowed=gossip,
             )
             temperature = personality.temperature
             reply = await self.ai.chat(messages, temperature=temperature)

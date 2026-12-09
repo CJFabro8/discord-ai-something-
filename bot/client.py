@@ -15,6 +15,7 @@ from bot.chat import SAFE_MENTIONS, ConversationService, message_to_text, split_
 from bot.config import Settings
 from bot.database import Database, rotate_backups
 from bot.memory import MemoryStore
+from bot.observer import Observer, ObserverStore
 from bot.personality import PersonalityManager
 from bot.tts import create_tts_provider
 from bot.text_commands import MAINTENANCE_FLAG, handle_text_command
@@ -32,6 +33,12 @@ class SerisTree(app_commands.CommandTree):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         bot = interaction.client
+        if interaction.guild is None and not bot.dm_allowed(interaction.user.id):
+            try:
+                await interaction.response.send_message("I only work inside servers.", ephemeral=True)
+            except discord.HTTPException:
+                pass
+            return False
         if not getattr(bot, "maintenance", False):
             return True
         if interaction.command and interaction.command.name == "status" and bot.can_toggle_maintenance(interaction.user.id):
@@ -65,7 +72,10 @@ class SerisBot(commands.Bot):
         self.store = MemoryStore(db, settings.history_retention_per_channel)
         self.ai = LiteRouterClient(settings)
         self.extractor = MemoryExtractor(self.ai, self.store, settings)
-        self.conversation = ConversationService(settings, self.ai, self.store, personalities, self.extractor)
+        self.observer = Observer(settings, ObserverStore(db), self.ai, self.store.get_flag)
+        self.conversation = ConversationService(
+            settings, self.ai, self.store, personalities, self.extractor, observer=self.observer
+        )
         self.voice = VoiceManager(
             self,
             create_tts_provider(settings),
@@ -109,9 +119,15 @@ class SerisBot(commands.Bot):
 
         if self.settings.backup_interval_hours > 0 and self.settings.backup_keep > 0:
             self._background.append(asyncio.create_task(self._backup_loop()))
+        self.observer.start()
+        if not self.settings.gossip_guild_ids:
+            log.info("GOSSIP_GUILD_IDS not set: Seris only gossips in DMs with GOSSIP_USER_IDS")
 
     def is_owner_id(self, user_id: int) -> bool:
         return user_id in self.owner_id_set
+
+    def dm_allowed(self, user_id: int) -> bool:
+        return user_id in self.settings.dm_allowed_user_ids
 
     def can_toggle_maintenance(self, user_id: int) -> bool:
         return self.is_owner_id(user_id) or user_id in self.settings.maintenance_user_ids
@@ -139,6 +155,7 @@ class SerisBot(commands.Bot):
         log.info("Shutting down…")
         for task in self._background:
             task.cancel()
+        self.observer.stop()
         try:
             await self.voice.shutdown()
         except Exception:
@@ -176,6 +193,12 @@ class SerisBot(commands.Bot):
         log.info("Logged in as %s (id %s) in %d servers", self.user, self.user.id, len(self.guilds))
         await self._apply_presence()
 
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
+        await self.observer.store.delete_messages([payload.message_id])
+
+    async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent) -> None:
+        await self.observer.store.delete_messages(list(payload.message_ids))
+
     async def on_voice_state_update(self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState) -> None:
         if self.user and member.id == self.user.id:
             self.voice.handle_bot_voice_update(member.guild, after.channel)
@@ -196,10 +219,17 @@ class SerisBot(commands.Bot):
             return
         if message.type not in (discord.MessageType.default, discord.MessageType.reply):
             return
+        if message.guild is None and not self.dm_allowed(message.author.id):
+            return  # DMs are disabled except for DM_ALLOWED_USER_IDS
         if await handle_text_command(self, message):
             return
         if self.maintenance:
             return
+        if self.observer.should_record(message):
+            try:
+                await self.observer.store.record(message, message_to_text(message, self.user))
+            except Exception:
+                log.exception("Failed to record server message")
         if not self._is_addressed(message):
             return
         if message.guild is not None:
@@ -233,6 +263,7 @@ class SerisBot(commands.Bot):
                     text=text,
                     voice_mode=speak_aloud,
                     bot_user_id=self.user.id,
+                    message_id=message.id,
                 )
         except AIError as exc:
             await self._safe_reply(message, f"*{exc}*")

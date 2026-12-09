@@ -94,6 +94,12 @@ class Settings:
     chat_channel_ids: frozenset[int]
     husband_user_ids: frozenset[int]
     maintenance_user_ids: frozenset[int]
+    dm_allowed_user_ids: frozenset[int]
+    gossip_guild_ids: frozenset[int]
+    gossip_user_ids: frozenset[int]
+    observe_retention_days: int
+    digest_retention_days: int
+    digest_min_messages: int
     dev_guild_id: int | None
 
     # LiteRouter (OpenAI-compatible)
@@ -202,6 +208,12 @@ def load_settings(load_dotenv_file: bool = True) -> Settings:
         chat_channel_ids=_id_list("CHAT_CHANNEL_IDS"),
         husband_user_ids=_id_list("HUSBAND_USER_IDS", DEFAULT_HUSBAND_ID),
         maintenance_user_ids=_id_list("MAINTENANCE_USER_IDS", DEFAULT_HUSBAND_ID),
+        dm_allowed_user_ids=_id_list("DM_ALLOWED_USER_IDS", DEFAULT_HUSBAND_ID),
+        gossip_guild_ids=_id_list("GOSSIP_GUILD_IDS"),
+        gossip_user_ids=_id_list("GOSSIP_USER_IDS", DEFAULT_HUSBAND_ID),
+        observe_retention_days=_int("OBSERVE_RETENTION_DAYS", 14, 1, 365),
+        digest_retention_days=_int("DIGEST_RETENTION_DAYS", 180, 1, 3650),
+        digest_min_messages=_int("DIGEST_MIN_MESSAGES", 25, 5, 1000),
         dev_guild_id=int(dev_guild) if dev_guild else None,
         literouter_api_key=_get("LITEROUTER_API_KEY"),
         literouter_base_url=base_url,
