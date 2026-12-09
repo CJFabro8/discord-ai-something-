@@ -17,7 +17,7 @@ async def test_command_tree_builds(settings):
     bot = SerisBot(settings, db, pm)
     await bot.add_cog(SerisCommands(bot))
     names = {c.name for c in bot.tree.get_commands()}
-    assert {"join", "leave", "speak", "voice", "personality", "reset", "status", "memory"} <= names
+    assert {"join", "leave", "speak", "voice", "personality", "reset", "status", "memory", "voicemessage", "song", "sfx"} <= names
     # Serialise every command exactly as it would be sent to Discord.
     payloads = [c.to_dict(bot.tree) for c in bot.tree.get_commands()]
     memory = next(p for p in payloads if p["name"] == "memory")

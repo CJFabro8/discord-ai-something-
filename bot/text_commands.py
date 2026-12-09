@@ -38,6 +38,8 @@ HELP_TEXT = """**Chat commands** (just type them, no slash)
 `/voice info|set|reset|list|autospeak|stop`: voice settings
 `/personality list|info|set|reload`: personalities
 `/memory view|add|forget|clear|export|backup`: what I remember about you
+`/voicemessage` `/song` `/sfx`: voice messages, songs, sound effects
+(or just ask me: "send me a voice message", "make a song about…", "make a sound effect of…")
 `/reset`: clear our recent conversation
 `/status`: health and storage info"""
 

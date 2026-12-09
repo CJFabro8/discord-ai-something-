@@ -277,6 +277,10 @@ Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.exam
 | `LISTEN_THRESHOLD` | `350` | Mic loudness needed to count as speech |
 | `STT_MODEL` | `scribe_v1` | ElevenLabs speech-to-text model |
 | `STT_LANGUAGE` | *(auto)* | Force a language code, e.g. `en` |
+| `MEDIA_ENABLED` | `true` | Allow songs and sound effects |
+| `MUSIC_DEFAULT_SECONDS` | `30` | Song length when none is asked for |
+| `MUSIC_MAX_SECONDS` | `120` | Longest song allowed |
+| `MEDIA_COOLDOWN_SECONDS` | `30` | Per-person wait between songs/sound effects (`0` = none) |
 | `FFMPEG_PATH` | *(auto)* | Full path to `ffmpeg` if it isn't on PATH |
 | `TEMP_AUDIO_DIR` | `/tmp/seris-audio` | Scratch folder for audio (cleaned automatically) |
 | `PERSONALITIES_DIR` | `config/personalities` | Where personality files are loaded from |
@@ -294,6 +298,22 @@ Secrets are never printed. The logger hides the token and keys even if an error 
 - **Reply** to any of her messages to continue the thread.
 - **DMs are disabled.** Seris only works inside servers. DMs and slash commands sent to her in DMs are ignored (slash commands reply "I only work inside servers"). The **only exception** is user `889978165055873134` (`DM_ALLOWED_USER_IDS`), who can still DM her normally. Anything she learns in those DMs is marked private 🔒 and **never** used in servers.
 - Several people can talk to her in the same channel. Each person has their own memories and relationship.
+
+### Voice messages, songs and sound effects
+
+Anyone in a server can ask in normal chat (mention or reply to her), or use the slash commands:
+
+| Ask her… | Or use | What you get |
+|---|---|---|
+| "send me a voice message", "send a vm saying goodnight", "let me hear your voice" | `/voicemessage` | A **real Discord voice message** (the playable waveform bubble) in her ElevenLabs voice |
+| "make a song about my cat", "write me a lofi beat", "sing me something", "make a 60 second rap about…" | `/song` | An MP3 song from **ElevenLabs Music**, with a short in-character caption |
+| "make a sound effect of a door creaking" | `/sfx` | An MP3 from **ElevenLabs Sound Effects** |
+
+- Song length: say it ("a 45 second song") or use `/song seconds:`. The default is 30 seconds, capped at `MUSIC_MAX_SECONDS` (120).
+- To protect your ElevenLabs credits, songs and sound effects have a per-person cooldown (`MEDIA_COOLDOWN_SECONDS`, default 30). Bot owners skip it, and `0` turns it off. Voice messages have no cooldown.
+- Music and sound effects use your existing ElevenLabs key, but your **ElevenLabs plan must include them**. If it doesn't, she says so in chat.
+- ElevenLabs applies its own content rules. For example, it refuses prompts that name real artists or copyrighted lyrics and suggests an alternative prompt, which she passes on. The bot can't override that.
+- Voice messages need FFmpeg (already needed for voice).
 
 ### Server awareness and gossip
 
@@ -487,6 +507,7 @@ bot/
   voice.py               voice channels: join/leave/queue/playback/idle-leave
   listen.py              voice receive: DAVE decrypt, Opus decode, end-of-speech detection
   stt.py                 speech-to-text (ElevenLabs Scribe)
+  media.py               voice messages, songs (ElevenLabs Music), sound effects
   tts/
     base.py              provider interface + text cleanup/chunking
     elevenlabs.py        ElevenLabs implementation
@@ -518,7 +539,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 57 tests passing:**
+**Tested automatically in this repository (no credentials needed), 72 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
@@ -527,6 +548,7 @@ pytest                      # run the tests
 - A full conversation run (user message → reply → memory extraction → the memory being used in the next prompt) against the fake server
 - ElevenLabs client against a fake server (audio download, voice-not-found error, voice list), speech text clean-up and chunking
 - **FFmpeg → Opus decoding** with the exact audio source used for voice playback
+- Media: request detection, song-length parsing, voice-message Ogg/Opus encoding, duration and waveform, the exact voice-message API payload, and ElevenLabs Music/Sound Effects (including plan and content-rule errors) against a fake server
 - Voice connection: joins with `self_deaf=False` / `self_mute=False` using the receive-capable client, and leaving stops playback before disconnecting
 - Listening: user filtering, DAVE decryption (with a simulated session), real Opus decode, end-of-speech detection, noise and blip rejection, WAV conversion, ElevenLabs STT against a fake server, transcript → reply hand-off
 - Chat commands: husband mode limited to its one user and changing the prompt, maintenance on/off permissions, persistence across restarts, and silence during maintenance
@@ -541,5 +563,6 @@ pytest                      # run the tests
 - Actually logging in to Discord, syncing slash commands and replying in a server
 - Real LiteRouter responses (base URL and model name), and how well your chosen model follows the JSON memory format
 - Real ElevenLabs audio, and joining a real voice channel and playing audio there (including Discord's DAVE voice encryption, handled by discord.py 2.7 and `davey`)
+- Sending a real voice message to Discord, and real ElevenLabs Music / Sound Effects output
 - **Hearing a real mic in a real voice channel** (receiving and decrypting live DAVE audio, real ElevenLabs transcription)
 - Anything on FadeHost: Python version, GitHub connection, startup settings, whether FFmpeg is available, and **whether your storage path survives restarts and redeploys** (use section 9 to check)

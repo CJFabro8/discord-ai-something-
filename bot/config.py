@@ -125,6 +125,10 @@ class Settings:
     elevenlabs_style: float
     elevenlabs_speed: float
     listen_enabled: bool
+    media_enabled: bool
+    music_default_seconds: int
+    music_max_seconds: int
+    media_cooldown_seconds: float
     listen_user_ids: frozenset[int]
     listen_require_name: bool
     listen_silence_seconds: float
@@ -246,6 +250,10 @@ def load_settings(load_dotenv_file: bool = True) -> Settings:
         elevenlabs_style=_float("ELEVENLABS_STYLE", 0.1, 0.0, 1.0),
         elevenlabs_speed=_float("ELEVENLABS_SPEED", 1.0, 0.7, 1.2),
         listen_enabled=_bool("LISTEN_ENABLED", True),
+        media_enabled=_bool("MEDIA_ENABLED", True),
+        music_default_seconds=_int("MUSIC_DEFAULT_SECONDS", 30, 10, 300),
+        music_max_seconds=_int("MUSIC_MAX_SECONDS", 120, 10, 300),
+        media_cooldown_seconds=_float("MEDIA_COOLDOWN_SECONDS", 30.0, 0.0, 3600.0),
         listen_user_ids=_id_list("LISTEN_USER_IDS", DEFAULT_HUSBAND_ID),
         listen_require_name=_bool("LISTEN_REQUIRE_NAME", False),
         listen_silence_seconds=_float("LISTEN_SILENCE_SECONDS", 1.0, 0.3, 5.0),
