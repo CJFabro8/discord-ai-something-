@@ -253,6 +253,10 @@ Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.exam
 | `AI_SEND_PENALTIES` | `true` | Send anti-repetition penalties |
 | `AI_FREQUENCY_PENALTY` / `AI_PRESENCE_PENALTY` | `0.4` / `0.3` | Anti-repetition strength |
 | `ELEVENLABS_MODEL` | `eleven_multilingual_v2` | `eleven_flash_v2_5` is faster and cheaper |
+| `ELEVENLABS_STABILITY` | `0.55` | 0–1. Higher = steadier, flatter delivery (good for deadpan); lower = more emotional and varied |
+| `ELEVENLABS_SIMILARITY` | `0.8` | 0–1. How closely it sticks to the original voice |
+| `ELEVENLABS_STYLE` | `0.1` | 0–1. Exaggerates the voice's style; keep low (0–0.2) for natural speech |
+| `ELEVENLABS_SPEED` | `1.0` | 0.7–1.2. Speaking speed (0.9 = more relaxed) |
 | `ELEVENLABS_OUTPUT_FORMAT` | `mp3_44100_128` | Audio format requested from ElevenLabs |
 | `TTS_MAX_CHARS` | `1200` | Maximum characters spoken per reply |
 | `TTS_CHUNK_CHARS` | `400` | Long replies are spoken in chunks of this size |

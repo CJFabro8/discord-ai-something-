@@ -120,6 +120,10 @@ class Settings:
     elevenlabs_voice_id: str | None
     elevenlabs_model: str
     elevenlabs_output_format: str
+    elevenlabs_stability: float
+    elevenlabs_similarity: float
+    elevenlabs_style: float
+    elevenlabs_speed: float
     tts_max_concurrency: int
     tts_max_chars: int
     tts_chunk_chars: int
@@ -230,6 +234,10 @@ def load_settings(load_dotenv_file: bool = True) -> Settings:
         elevenlabs_voice_id=_get("ELEVENLABS_VOICE_ID"),
         elevenlabs_model=_get("ELEVENLABS_MODEL", "eleven_multilingual_v2"),
         elevenlabs_output_format=_get("ELEVENLABS_OUTPUT_FORMAT", "mp3_44100_128"),
+        elevenlabs_stability=_float("ELEVENLABS_STABILITY", 0.55, 0.0, 1.0),
+        elevenlabs_similarity=_float("ELEVENLABS_SIMILARITY", 0.8, 0.0, 1.0),
+        elevenlabs_style=_float("ELEVENLABS_STYLE", 0.1, 0.0, 1.0),
+        elevenlabs_speed=_float("ELEVENLABS_SPEED", 1.0, 0.7, 1.2),
         tts_max_concurrency=_int("TTS_MAX_CONCURRENCY", 1, 1, 5),
         tts_max_chars=_int("TTS_MAX_CHARS", 1200, 50, 10000),
         tts_chunk_chars=_int("TTS_CHUNK_CHARS", 400, 80, 2500),
