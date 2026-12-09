@@ -132,9 +132,19 @@ class Settings:
     listen_user_ids: frozenset[int]
     listen_require_name: bool
     listen_silence_seconds: float
+    voice_tts_model: str
+    voice_max_tokens: int
+    voice_streaming: bool
     listen_threshold: int
     stt_model: str
     stt_language: str | None
+    reply_language: str
+    vision_enabled: bool
+    vision_model: str
+    screen_webhook_ids: frozenset[int]
+    screen_owner_ids: frozenset[int]
+    screen_min_interval: float
+    screen_context_seconds: float
     tts_max_concurrency: int
     tts_max_chars: int
     tts_chunk_chars: int
@@ -256,10 +266,20 @@ def load_settings(load_dotenv_file: bool = True) -> Settings:
         media_cooldown_seconds=_float("MEDIA_COOLDOWN_SECONDS", 30.0, 0.0, 3600.0),
         listen_user_ids=_id_list("LISTEN_USER_IDS", DEFAULT_HUSBAND_ID),
         listen_require_name=_bool("LISTEN_REQUIRE_NAME", False),
-        listen_silence_seconds=_float("LISTEN_SILENCE_SECONDS", 1.0, 0.3, 5.0),
+        listen_silence_seconds=_float("LISTEN_SILENCE_SECONDS", 0.7, 0.3, 5.0),
+        voice_tts_model=_get("VOICE_TTS_MODEL", "eleven_flash_v2_5"),
+        voice_max_tokens=_int("VOICE_MAX_TOKENS", 220, 30, 4000),
+        voice_streaming=_bool("VOICE_STREAMING", True),
         listen_threshold=_int("LISTEN_THRESHOLD", 350, 0, 10000),
         stt_model=_get("STT_MODEL", "scribe_v1"),
-        stt_language=_get("STT_LANGUAGE"),
+        stt_language=(None if (_get("STT_LANGUAGE", "en") or "").lower() in ("auto", "") else _get("STT_LANGUAGE", "en")),
+        reply_language=_get("REPLY_LANGUAGE", "English"),
+        vision_enabled=_bool("VISION_ENABLED", True),
+        vision_model=_get("VISION_MODEL", model),
+        screen_webhook_ids=_id_list("SCREEN_WEBHOOK_IDS"),
+        screen_owner_ids=_id_list("SCREEN_OWNER_IDS", DEFAULT_HUSBAND_ID),
+        screen_min_interval=_float("SCREEN_MIN_INTERVAL_SECONDS", 20.0, 3.0, 3600.0),
+        screen_context_seconds=_float("SCREEN_CONTEXT_SECONDS", 120.0, 10.0, 3600.0),
         tts_max_concurrency=_int("TTS_MAX_CONCURRENCY", 1, 1, 5),
         tts_max_chars=_int("TTS_MAX_CHARS", 1200, 50, 10000),
         tts_chunk_chars=_int("TTS_CHUNK_CHARS", 400, 80, 2500),
