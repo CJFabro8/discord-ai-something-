@@ -1,0 +1,195 @@
+"""Conversation pipeline shared by text chat, /speak and voice."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+from dataclasses import dataclass
+
+import discord
+
+from bot.ai import AIError, LiteRouterClient, MemoryExtractor, SpeakerContext, build_messages, is_repetitive
+from bot.config import Settings
+from bot.memory import MemoryStore, scope_for
+from bot.personality import Personality, PersonalityManager
+
+log = logging.getLogger(__name__)
+
+DISCORD_LIMIT = 2000
+SAFE_MENTIONS = discord.AllowedMentions(everyone=False, roles=False, users=False, replied_user=False)
+
+
+@dataclass
+class ReplyResult:
+    text: str
+    personality: Personality
+    scope: str
+
+
+def split_message(text: str, limit: int = DISCORD_LIMIT) -> list[str]:
+    """Split text into Discord-sized messages, preferring paragraph/sentence breaks and keeping code fences balanced."""
+    text = text.strip()
+    parts: list[str] = []
+    while len(text) > limit:
+        window = text[:limit]
+        cut = max(window.rfind("\n\n"), window.rfind("\n"))
+        if cut < limit // 3:
+            cut = max(window.rfind(". "), window.rfind("! "), window.rfind("? "))
+            cut = cut + 1 if cut >= limit // 3 else -1
+        if cut < limit // 3:
+            cut = window.rfind(" ")
+        if cut < limit // 3:
+            cut = limit
+        piece, text = text[:cut].rstrip(), text[cut:].lstrip()
+        if piece.count("```") % 2 == 1:  # close an open code block and reopen it in the next part
+            piece += "\n```"
+            text = "```\n" + text
+        parts.append(piece)
+    if text:
+        parts.append(text)
+    return parts
+
+
+def message_to_text(message: discord.Message, bot_user: discord.ClientUser) -> str:
+    """Convert a Discord message into plain text for the AI (mentions → names)."""
+    content = message.content
+    content = re.sub(rf"<@!?{bot_user.id}>", "", content)
+    for user in message.mentions:
+        if user.id != bot_user.id:
+            content = re.sub(rf"<@!?{user.id}>", f"@{user.display_name}", content)
+    for role in message.role_mentions:
+        content = content.replace(f"<@&{role.id}>", f"@{role.name}")
+    for channel in message.channel_mentions:
+        content = content.replace(f"<#{channel.id}>", f"#{channel.name}")
+    content = re.sub(r"<a?:(\w+):\d+>", r":\1:", content)
+    extras = []
+    for att in message.attachments[:4]:
+        kind = "image" if (att.content_type or "").startswith("image/") else "file"
+        extras.append(f"[shared an {kind}: {att.filename}]")
+    if message.stickers:
+        extras.append(f"[sent a sticker: {message.stickers[0].name}]")
+    content = " ".join([content.strip(), *extras]).strip()
+    return content[:4000] or "(pinged you without saying anything)"
+
+
+class ConversationService:
+    def __init__(
+        self,
+        settings: Settings,
+        ai: LiteRouterClient,
+        store: MemoryStore,
+        personalities: PersonalityManager,
+        extractor: MemoryExtractor,
+    ) -> None:
+        self.settings = settings
+        self.ai = ai
+        self.store = store
+        self.personalities = personalities
+        self.extractor = extractor
+        self._scope_locks: dict[str, asyncio.Lock] = {}
+        self._last_message: dict[int, float] = {}
+
+    def on_cooldown(self, user_id: int) -> bool:
+        now = time.monotonic()
+        last = self._last_message.get(user_id, 0.0)
+        if now - last < self.settings.user_cooldown_seconds:
+            return True
+        self._last_message[user_id] = now
+        if len(self._last_message) > 5000:
+            cutoff = now - 3600
+            self._last_message = {k: v for k, v in self._last_message.items() if v > cutoff}
+        return False
+
+    def _lock(self, scope: str) -> asyncio.Lock:
+        lock = self._scope_locks.get(scope)
+        if lock is None:
+            if len(self._scope_locks) > 2000:
+                self._scope_locks = {k: v for k, v in self._scope_locks.items() if v.locked()}
+            lock = self._scope_locks[scope] = asyncio.Lock()
+        return lock
+
+    async def personality_for(self, guild_id: int | None) -> Personality:
+        settings = await self.store.guild_settings(guild_id)
+        return self.personalities.get(settings.get("personality"))
+
+    async def respond(
+        self,
+        *,
+        author: discord.abc.User,
+        guild: discord.Guild | None,
+        channel_id: int | None,
+        text: str,
+        source: str = "text",
+        voice_mode: bool = False,
+        bot_user_id: int | None = None,
+    ) -> ReplyResult:
+        is_dm = guild is None
+        scope = scope_for(channel_id, author.id, is_dm)
+        display_name = getattr(author, "display_name", None) or author.name
+        personality = await self.personality_for(guild.id if guild else None)
+
+        async with self._lock(scope):
+            user_row = await self.store.touch_user(author.id, display_name)
+            await self.store.add_message(
+                scope=scope,
+                guild_id=guild.id if guild else None,
+                channel_id=channel_id,
+                user_id=author.id,
+                role="user",
+                author_name=display_name,
+                content=text,
+                source=source,
+            )
+            history = await self.store.recent_history(scope, self.settings.history_messages, self.settings.history_char_budget)
+            recent_user = [h.content for h in history if h.user_id == author.id][-3:]
+            query = " ".join(recent_user + [text])
+            memories = await self.store.retrieve(author.id, query, self.settings.memory_top_k, include_private=is_dm)
+            speaker = SpeakerContext(author.id, display_name, user_row, memories)
+            location = "a private DM" if is_dm else f"the server '{guild.name}'"
+            messages = build_messages(
+                personality, speaker, history, location=location, voice_mode=voice_mode, bot_user_id=bot_user_id
+            )
+            temperature = personality.temperature
+            reply = await self.ai.chat(messages, temperature=temperature)
+            reply = clean_reply(reply, personality.name)
+            if is_repetitive(reply, history):
+                log.info("Reply looked repetitive; regenerating")
+                messages.append(
+                    {
+                        "role": "system",
+                        "content": "Your draft reply repeated something you already said. Respond again with fresh wording and a different angle.",
+                    }
+                )
+                try:
+                    retry = clean_reply(
+                        await self.ai.chat(messages, temperature=min(1.3, (temperature or self.settings.ai_temperature) + 0.2)),
+                        personality.name,
+                    )
+                    if retry:
+                        reply = retry
+                except AIError:
+                    pass
+            await self.store.add_message(
+                scope=scope,
+                guild_id=guild.id if guild else None,
+                channel_id=channel_id,
+                user_id=None,
+                role="assistant",
+                author_name=personality.name,
+                content=reply,
+                source="voice" if voice_mode else "text",
+            )
+
+        if self.extractor.should_extract(user_row, text):
+            self.extractor.schedule(author.id, display_name, scope, personality.name, private=is_dm)
+        return ReplyResult(text=reply, personality=personality, scope=scope)
+
+
+def clean_reply(reply: str, name: str) -> str:
+    """Remove artefacts like a leading "[Seris]:" or "Seris:" that some models add."""
+    reply = reply.strip()
+    reply = re.sub(rf"^\[?{re.escape(name)}\]?\s*:\s*", "", reply, flags=re.IGNORECASE)
+    reply = re.sub(r"@(everyone|here)", r"@​\1", reply)
+    return reply.strip() or "…"

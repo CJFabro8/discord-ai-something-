@@ -1,0 +1,6 @@
+# Seris runtime dependencies (kept deliberately small for low-RAM hosting).
+# discord.py[voice] pulls in PyNaCl (voice encryption) and davey (Discord's DAVE
+# end-to-end voice encryption, required for voice channels). aiohttp comes with
+# discord.py and is used for the LiteRouter and ElevenLabs APIs too.
+discord.py[voice]==2.7.1
+python-dotenv==1.2.4

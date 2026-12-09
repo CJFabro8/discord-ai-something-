@@ -1,1 +1,464 @@
-# discord-ai-something-
+# Seris — Discord AI Companion
+
+Seris is an AI companion for Discord. You talk to her like a person, not a command bot. She:
+
+- answers when you **@mention** her, **reply** to one of her messages, or **DM** her
+- keeps the **recent conversation** in mind and tells different people apart in a busy channel
+- builds a **long-term memory profile for each person** (preferences, things you've shared, recurring topics, how your friendship is going), stored permanently in SQLite
+- has a **personality you can edit** in plain text files, with no coding needed
+- **joins voice channels** and talks out loud using **ElevenLabs** voices
+
+This guide assumes you're doing everything **from an iPhone**. Each step is labelled:
+
+| Label | Meaning |
+|---|---|
+| ✅ **Done in GitHub** | Already in this repository. Nothing for you to do. |
+| 📱 **You do this** | A step on an external website (Discord, LiteRouter, ElevenLabs, FadeHost). |
+
+---
+
+## Contents
+
+1. [What's already done](#1-whats-already-done-in-github)
+2. [Create the Discord bot](#2-create-the-discord-bot--you-do-this)
+3. [Get the LiteRouter API details](#3-get-your-literouter-details--you-do-this)
+4. [Get the ElevenLabs details](#4-get-your-elevenlabs-details--you-do-this)
+5. [Deploy on FadeHost](#5-deploy-on-fadehost--you-do-this)
+6. [Persistent storage (/data)](#6-persistent-storage-data--important)
+7. [Environment variables reference](#7-environment-variables-reference)
+8. [Using Seris](#8-using-seris)
+9. [Check that memory survives restarts](#9-check-that-memory-survives-restarts)
+10. [Back up and restore memories](#10-back-up-and-restore-memories)
+11. [Personalities](#11-personalities)
+12. [Troubleshooting](#12-troubleshooting)
+13. [How it works (architecture)](#13-how-it-works)
+14. [What was tested and what wasn't](#14-what-was-tested-and-what-wasnt)
+
+---
+
+## 1. What's already done (in GitHub)
+
+✅ All of this is already in the repository:
+
+- The complete bot (`bot/` folder): Discord chat, slash commands, LiteRouter AI client, SQLite memory, ElevenLabs speech, real voice-channel playback
+- The default personality, Seris (`config/personalities/seris.toml`), plus an example alternative called Noct
+- `requirements.txt`, the list of Python packages the host installs
+- `main.py`, the startup file to point the hosting panel at
+- `start.sh` (an optional launcher script) and a `Dockerfile` for hosts that build from one
+- `.env.example`, a list of every setting with placeholder values (no real secrets)
+- Backup, restore and diagnostic scripts in `scripts/`
+- Automated tests in `tests/`
+
+---
+
+## 2. Create the Discord bot (📱 You do this)
+
+Use Safari. The Discord Developer Portal works on a phone, but it's easier if you tap **aA → Request Desktop Website**.
+
+1. Go to **https://discord.com/developers/applications** and log in.
+2. Tap **New Application**, name it **Seris**, accept the terms and tap **Create**.
+3. In the left menu (tap ☰ if you don't see it), open **Bot**.
+4. Under **Token**, tap **Reset Token**, confirm and **Copy** the token.
+   - Paste it into the Notes app for now. You'll put it into FadeHost as `DISCORD_TOKEN`.
+   - ⚠️ Treat this like a password. Never post it anywhere or commit it to GitHub. If it leaks, tap Reset Token again.
+5. On the same **Bot** page, scroll to **Privileged Gateway Intents** and turn on:
+   - ✅ **Message Content Intent** (required: Seris needs to read messages that mention her)
+   - Presence Intent and Server Members Intent can stay **off**.
+   - Tap **Save Changes**.
+6. Optional: on the same page, turn **Public Bot** off so only you can add Seris to servers.
+
+### Invite the bot to your server
+
+7. Open **OAuth2** in the left menu, then **URL Generator**.
+8. Under **Scopes**, tick **`bot`** and **`applications.commands`**.
+9. Under **Bot Permissions**, tick:
+   - View Channels
+   - Send Messages
+   - Send Messages in Threads
+   - Read Message History
+   - Embed Links
+   - Attach Files
+   - Add Reactions
+   - Use Slash Commands
+   - **Connect** (voice)
+   - **Speak** (voice)
+10. Copy the **Generated URL** at the bottom, open it in Safari, pick your server and tap **Authorize**.
+
+### Get your own user ID (optional, for owner-only commands)
+
+11. In the Discord app: **Settings → Advanced → Developer Mode: on**.
+12. Tap your profile picture, then **⋯ → Copy User ID**. You can use this as `BOT_OWNER_IDS`. If you skip this, the bot automatically treats the application's owner as the owner.
+13. To get a server ID for `DEV_GUILD_ID`, long-press the server icon and tap **Copy Server ID**. With this set, slash commands appear in that server instantly instead of after a delay.
+
+---
+
+## 3. Get your LiteRouter details (📱 You do this)
+
+Seris works with any **OpenAI-compatible** API. You need three values from your LiteRouter account dashboard or docs:
+
+| Variable | What it is | Where to find it |
+|---|---|---|
+| `LITEROUTER_API_KEY` | Your secret API key | API keys section of the LiteRouter dashboard |
+| `LITEROUTER_BASE_URL` | The API address, usually ending in `/v1` | LiteRouter docs ("base URL" / "OpenAI-compatible endpoint") |
+| `LITEROUTER_MODEL` | The model name exactly as LiteRouter lists it | LiteRouter models page |
+
+> ⚠️ I couldn't check LiteRouter's documentation while building this, so no base URL is guessed or hard-coded. Copy it exactly from LiteRouter. The bot calls `<LITEROUTER_BASE_URL>/chat/completions`. If you accidentally paste the full `/chat/completions` address, the bot trims it for you.
+
+**Picking a model:** a chat model that's good at role-play and casual conversation works best. If the model you pick rejects the `frequency_penalty`/`presence_penalty` settings, the bot notices and switches them off on its own. You can also set `AI_SEND_PENALTIES=false`.
+
+Optional: set `MEMORY_MODEL` to a cheaper or faster model for the background job that writes memory notes.
+
+---
+
+## 4. Get your ElevenLabs details (📱 You do this)
+
+1. Sign up at **https://elevenlabs.io**.
+2. Tap your profile, then **API Keys → Create API key**. Copy it as `ELEVENLABS_API_KEY`.
+   - If the key has permission settings, allow **Text to Speech** and **Voices (read)**.
+3. Open **Voices**, pick a voice (or add one from the Voice Library to My Voices), open its menu and choose **Copy voice ID**. That's `ELEVENLABS_VOICE_ID`.
+
+Without these two values, Seris still chats in text and the voice commands explain that voice isn't set up.
+
+Usage note: ElevenLabs charges per character spoken, and free plans have a small monthly allowance. `TTS_MAX_CHARS` (default 1200) caps how much of one reply gets spoken. The full reply is always posted in text.
+
+---
+
+## 5. Deploy on FadeHost (📱 You do this)
+
+> **Please read:** I couldn't open FadeHost's website or panel while building this, so I can't confirm their exact menu names or which features the free plan includes. The steps below describe what a Python bot needs from **any** host and the usual places to find each setting. Wherever a step says "check", look in the FadeHost panel or ask FadeHost support. Nothing here claims a deployment has succeeded. Check it yourself using the steps in section 9.
+
+### What the host needs to provide
+
+| Requirement | Why |
+|---|---|
+| **Python 3.11 or newer** (3.12 recommended) | The code uses Python's built-in TOML reader (`tomllib`) |
+| Running `pip install -r requirements.txt` | Installs discord.py with voice support |
+| Startup file **`main.py`** (or the command `python main.py`) | Starts the bot |
+| **Environment variables** (sometimes called "startup variables") | Your tokens and keys |
+| A **persistent folder** for the database | Permanent memory (see section 6) |
+| **FFmpeg** installed | Playing audio in voice channels |
+| Auto-restart on crash, if offered | Keeps Seris online |
+
+### Step by step
+
+1. **Create a server or app** in FadeHost and choose the **Python** (or "Discord bot – Python") type. If you get to choose a Python version, pick **3.12**.
+2. **Connect the GitHub repository.** Check the panel for a "Git", "GitHub", "Repository" or "Startup → Git Repo Address" option.
+   - Repository URL: `https://github.com/CJFabro8/discord-ai-something-`
+   - Branch: whichever branch holds this code. It's on `claude/seris-discord-ai-8cauan` until you merge it into `main`.
+   - **Private repository?** Most panels ask for a GitHub username and a **personal access token** in that case. On GitHub: Settings → Developer settings → Personal access tokens → Fine-grained → read-only access to **this repo's Contents**. Never use your GitHub password.
+   - **Auto-update / git pull on start:** if the panel offers it, turn it on so new commits deploy when you restart.
+   - **No GitHub option?** Use the panel's **File Manager** to upload the project files instead: download the repo as a ZIP from GitHub, upload it, then unzip it in the panel.
+3. **Startup file or command.** Set the startup/main file to **`main.py`**. If the panel asks for a full command instead, use `python main.py` (or `python3 main.py`). If dependencies aren't installed automatically, use `bash start.sh`, which installs `requirements.txt` and then starts the bot.
+4. **Requirements file.** If the panel has a "Requirements file" field, enter `requirements.txt`. Many Python setups also have an "Additional Python packages" field. Leave it empty.
+5. **Environment variables.** Add each variable from section 7 in the panel's Variables / Environment / Startup area. Paste values with no quotes and no spaces around them.
+6. **Persistent storage.** Follow section 6 *before* the first start.
+7. **Auto-restart.** If the panel has a "restart on crash" or "auto restart" setting, turn it on. The bot also restarts itself after unexpected errors. It exits on purpose for problems that need you to fix something (exit codes are listed in section 12).
+8. **Start** the server and open the **Console**. You should see something like:
+   ```
+   Seris v1.0.0 starting ...
+   Database: /data/seris.db
+   Created database schema v1 at /data/seris.db      (first start only)
+   Loaded 2 personalities: noct, seris
+   Synced 8 global slash commands
+   Logged in as Seris#1234 ...
+   ```
+9. In Discord, type `@Seris hi`. Slash commands can take a few minutes to appear the first time, or appear instantly if you set `DEV_GUILD_ID`.
+
+### FFmpeg
+
+Voice playback needs the `ffmpeg` program on the server. Run `python scripts/check_setup.py` in the panel console (if it has one), or look at the startup log: it warns `FFmpeg was not found` if it's missing. If it's missing:
+- Check whether FadeHost offers a Python image or egg that includes FFmpeg, or a setting for extra system packages, or ask their support.
+- If you can upload files, a static FFmpeg build (Linux x86-64 "static" binary) can go in the project folder. Set `FFMPEG_PATH` to its full path, and make sure it's executable.
+- Text chat and memory work without FFmpeg. Only voice playback needs it.
+
+### RAM
+
+The bot uses roughly **50 MB** of RAM when idle in testing, plus a little more while speaking (FFmpeg runs only while audio plays). It doesn't load any machine-learning models. Memory search uses SQLite's built-in full-text index.
+
+---
+
+## 6. Persistent storage (/data) — IMPORTANT
+
+All of Seris's memories live in **one SQLite file**, by default **`/data/seris.db`**.
+
+- The database is **never** stored in the GitHub repository (`.gitignore` blocks `*.db`).
+- On first start the bot **creates the database and all tables automatically**.
+- On every start it checks that `/data` **exists and is writable**. If not, it **refuses to start** and prints a clear `STORAGE ERROR` explaining what to fix. It never quietly switches to temporary storage, because that would silently lose memories.
+
+### What you need to do (📱 You do this)
+
+Hosts differ, and **I could not check how FadeHost handles storage**, so first find out which of these applies:
+
+1. **The host offers a persistent volume or mount.** Create or attach one and set its mount path to **`/data`**. Keep `DATABASE_PATH=/data/seris.db` (the default).
+2. **There's no `/data` but the server's own files folder is persistent.** For example, on many game-panel-style hosts everything under the server's home folder survives restarts. Use a folder **outside the code folder that git updates**, or at least one git never touches:
+   - Create a folder such as `seris-data` with the panel's File Manager.
+   - Set `DATABASE_PATH` to its **full path**, for example `/home/container/seris-data/seris.db`. The console's startup error shows the paths the bot sees, which helps you work this out.
+   - ⚠️ If the panel's "reinstall" or "redeploy from git" **wipes the whole folder**, this is not safe. Ask FadeHost support: *"Which directory is preserved across restarts, reinstalls and git redeploys?"*
+3. **Docker-based hosting.** Mount a volume at `/data`. The Dockerfile already declares `VOLUME /data`.
+
+If the database ends up inside the code folder, the bot logs a warning at startup, because redeploying from GitHub might delete it.
+
+**Don't assume a GitHub deploy keeps your data.** Run the restart test in section 9 once, after setting this up.
+
+### Technical details
+
+- WAL journal mode, `busy_timeout` of 30 seconds, and explicit `BEGIN IMMEDIATE` transactions for every write.
+- One database connection on a dedicated worker thread. Database work never blocks Discord's event loop, and the bot's own writes can't lock each other.
+- Indexes on channel history, per-user messages and per-user memories, plus a full-text index on memories.
+- Recent chat history is capped per channel (`HISTORY_RETENTION_PER_CHANNEL`, default 1000 messages), so the file doesn't grow forever. **Long-term memories are never pruned automatically.**
+- Automatic backups go to `/data/backups/` every 24 hours, keeping the last 7 (`BACKUP_INTERVAL_HOURS`, `BACKUP_KEEP`).
+
+---
+
+## 7. Environment variables reference
+
+Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.example` shows the format.
+
+### Required
+
+| Variable | Example | Notes |
+|---|---|---|
+| `DISCORD_TOKEN` | `MTE…` | From the Developer Portal → Bot → Reset Token |
+| `LITEROUTER_API_KEY` | `sk-…` | Your LiteRouter key |
+| `LITEROUTER_BASE_URL` | `https://…/v1` | From LiteRouter's docs |
+| `LITEROUTER_MODEL` | *model name* | Exactly as LiteRouter lists it |
+| `ELEVENLABS_API_KEY` | `sk_…` | Needed for voice |
+| `ELEVENLABS_VOICE_ID` | `21m00Tcm4TlvDq8ikWAM` | Needed for voice |
+
+### Optional
+
+| Variable | Default | What it does |
+|---|---|---|
+| `DATABASE_PATH` | `/data/seris.db` | Where the memory database lives (must be persistent) |
+| `BACKUP_DIR` | `<database folder>/backups` | Where automatic backups go |
+| `BACKUP_KEEP` | `7` | How many automatic backups to keep (`0` turns them off) |
+| `BACKUP_INTERVAL_HOURS` | `24` | How often to back up (`0` turns it off) |
+| `BOT_OWNER_IDS` | *(app owner)* | Comma-separated user IDs allowed to run `/memory backup` |
+| `DEV_GUILD_ID` | — | A server ID where slash commands update instantly |
+| `CHAT_CHANNEL_IDS` | — | Channel IDs where Seris answers **every** message, with no mention needed |
+| `DEFAULT_PERSONALITY` | `seris` | The personality file used by default |
+| `MEMORY_MODEL` | same as `LITEROUTER_MODEL` | Model used to write memory notes |
+| `AI_TEMPERATURE` | `0.85` | Creativity (a personality file can override this) |
+| `AI_MAX_TOKENS` | `600` | Maximum reply length |
+| `AI_TIMEOUT_SECONDS` | `60` | How long to wait for the AI |
+| `AI_MAX_CONCURRENCY` | `3` | Maximum AI requests at once |
+| `AI_SEND_PENALTIES` | `true` | Send anti-repetition penalties |
+| `AI_FREQUENCY_PENALTY` / `AI_PRESENCE_PENALTY` | `0.4` / `0.3` | Anti-repetition strength |
+| `ELEVENLABS_MODEL` | `eleven_multilingual_v2` | `eleven_flash_v2_5` is faster and cheaper |
+| `ELEVENLABS_OUTPUT_FORMAT` | `mp3_44100_128` | Audio format requested from ElevenLabs |
+| `TTS_MAX_CHARS` | `1200` | Maximum characters spoken per reply |
+| `TTS_CHUNK_CHARS` | `400` | Long replies are spoken in chunks of this size |
+| `TTS_MAX_CONCURRENCY` | `1` | Speech generations at once (saves RAM and credits) |
+| `HISTORY_MESSAGES` | `20` | Recent messages sent to the AI as context |
+| `HISTORY_CHAR_BUDGET` | `8000` | Character limit for that context |
+| `HISTORY_RETENTION_PER_CHANNEL` | `1000` | Recent-history rows kept per channel |
+| `MEMORY_TOP_K` | `8` | Long-term memories included per reply |
+| `MEMORY_MIN_IMPORTANCE` | `3` | Minimum importance (1–5) for auto-saved memories |
+| `MEMORY_EXTRACT_EVERY` | `3` | Look for new memories every N messages per person |
+| `USER_COOLDOWN_SECONDS` | `2` | Anti-spam delay per person |
+| `VOICE_IDLE_TIMEOUT_SECONDS` | `1800` | Leave voice after this long with nothing said (`0` = never). Seris always leaves after about a minute alone in the channel |
+| `FFMPEG_PATH` | *(auto)* | Full path to `ffmpeg` if it isn't on PATH |
+| `TEMP_AUDIO_DIR` | `/tmp/seris-audio` | Scratch folder for audio (cleaned automatically) |
+| `PERSONALITIES_DIR` | `config/personalities` | Where personality files are loaded from |
+| `LOG_LEVEL` | `INFO` | `DEBUG` for more detail |
+
+Secrets are never printed. The logger hides the token and keys even if an error message contains them.
+
+---
+
+## 8. Using Seris
+
+### Talking
+
+- **Mention her:** `@Seris what should I watch tonight?`
+- **Reply** to any of her messages to continue the thread.
+- **DM her.** Anything she learns in DMs is marked private 🔒 and **never** used in servers.
+- Several people can talk to her in the same channel. Each person has their own memories and relationship.
+
+### Voice
+
+1. Join a voice channel, then run **`/join`**. Seris connects for real and says her greeting.
+2. Mention or reply to her in the text channel where you ran `/join`, or from anywhere if you're in her voice channel. She answers in text **and** out loud.
+3. **`/speak message:`** talks to her and hears the answer aloud. **`/speak message: repeat:True`** has her read your text out word for word.
+4. **`/leave`** when you're done. She also leaves on her own when the channel is empty.
+
+Voice and text share **the same conversation history**: things said through `/speak` show up in the text channel's context and the other way round.
+
+> **About listening:** Seris **speaks** in voice channels. She doesn't yet **listen** to people talking (speech-to-text). discord.py has no built-in support for receiving voice audio, and it would need an extra speech-recognition service. For now you talk to her by typing (or with `/speak`) and she answers out loud. The code keeps voice output modular so listening can be added later.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `/join [channel]` | Join your voice channel (or the one you choose) |
+| `/leave` | Leave voice |
+| `/speak message [repeat]` | Talk to Seris and hear the reply, or have her read text aloud |
+| `/voice info` | Show the voice settings |
+| `/voice set voice_id` | Change the voice for this server (needs Manage Server) |
+| `/voice reset` | Go back to the default voice |
+| `/voice list` | List your ElevenLabs voices |
+| `/voice autospeak enabled` | Turn automatic spoken replies on or off |
+| `/voice stop` | Stop talking and clear the speech queue |
+| `/personality list / info / set / reload` | View or switch personalities (`set` and `reload` need Manage Server) |
+| `/reset` | Clear the recent conversation in this channel (memories are kept) |
+| `/reset what: Everything about me` | Delete all your memories, stored messages and profile (asks you to confirm) |
+| `/status` | Health, model, database path and size, memory counts, last backup |
+| `/memory view [page]` | See what Seris remembers about you (only you can see it) |
+| `/memory add text [kind] [importance]` | Tell her something to remember |
+| `/memory forget memory_id` | Delete one memory |
+| `/memory clear` | Delete all your memories (asks you to confirm) |
+| `/memory export` | Download everything stored about you as JSON |
+| `/memory backup` | **Owner only:** full database backup, attached to the reply |
+
+Everyone can only see and manage **their own** memories.
+
+---
+
+## 9. Check that memory survives restarts
+
+Do this once after deploying, and again after your first GitHub update.
+
+1. In Discord: `/memory add text: My favourite snack is mango sticky rice importance: 5`
+2. Run `/status` and note two values under **Memory database**: the **Created** time and the **ID**.
+3. **Restart** the server in the FadeHost panel.
+4. Run `/status` again. The **Created** time and **ID** must be **the same**, and `/memory view` must still show the snack.
+5. Now **redeploy**: push any small commit to GitHub (for example, edit a personality file on github.com), then pull or redeploy it in FadeHost, then restart. Check `/status` again.
+
+If the **ID changed**, a brand-new empty database was created, which means your storage is **not persistent**. Go back to section 6.
+
+---
+
+## 10. Back up and restore memories
+
+### Automatic backups
+Every 24 hours the bot writes a consistent snapshot to `/data/backups/seris-YYYYMMDD-HHMMSS.db` and keeps the newest 7. They're made with SQLite's online-backup API, so it's safe while the bot is running. **These backups sit on the same disk as the database.** Keep an off-server copy too (see below).
+
+### Backup from your iPhone
+- Run **`/memory backup`** (owner only). Seris makes a fresh snapshot and attaches it to an ephemeral reply, as long as it's under Discord's upload limit (about 10 MB). Tap it, then **Save to Files**. ⚠️ It contains **everyone's** memories, so keep it private.
+- Or download a file from `/data/backups/` using the panel's File Manager.
+
+### Backup from a console
+```
+python scripts/backup_db.py                # writes to /data/backups/
+python scripts/backup_db.py /data/my.db    # or a specific path
+```
+
+### Restore with no console (iPhone-friendly)
+1. In the File Manager, create the folder **`/data/restore/`** (the `restore` folder next to your database).
+2. Upload the backup file there and name it **`seris.db`** (the same name as your database file).
+3. Restart the bot. At startup it checks the file's integrity, keeps the current database as `seris.db.pre-restore-<time>`, and swaps in the backup. The console logs `Restored database from uploaded file`. A damaged file is rejected and renamed `.rejected-<time>`.
+
+### Restore with a console
+Stop the bot, then run:
+```
+python scripts/restore_db.py /data/backups/seris-20261209-120000.db
+```
+Then start the bot again.
+
+### Per-person export
+Anyone can run `/memory export` to download their own data as JSON.
+
+---
+
+## 11. Personalities
+
+Personalities are plain-text **TOML** files in `config/personalities/`. To change Seris's personality from your iPhone:
+
+1. On github.com, open `config/personalities/seris.toml`, tap ✏️, edit, then tap **Commit changes**.
+2. Pull or redeploy on FadeHost (or restart, if auto-update is on), then run **`/personality reload`** in Discord.
+
+To make a new personality, add a new `.toml` file (copy `seris.toml` as a template), reload, then run `/personality set`. Each server can use a different personality, and a personality can have its own `voice_id`. The full field list is in [`config/personalities/README.md`](config/personalities/README.md).
+
+---
+
+## 12. Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Console shows `CONFIGURATION ERROR: Missing required environment variable(s)` (exit code 2) | Add the listed variables in the panel and restart |
+| `STORAGE ERROR … does not exist` or `not writable` (exit code 3) | Set up persistent storage (section 6) or fix `DATABASE_PATH` |
+| `Discord rejected DISCORD_TOKEN` (exit code 4) | Reset the token in the Developer Portal and paste the new one |
+| `MESSAGE CONTENT intent is not enabled` (exit code 5) | Developer Portal → Bot → turn on **Message Content Intent** |
+| Bot is online but ignores messages | Make sure you **@mention** or **reply** to it. Check that it can see and send messages in that channel |
+| Slash commands don't appear | Wait a few minutes, or set `DEV_GUILD_ID` and restart. Re-invite with the `applications.commands` scope |
+| "The AI endpoint or model wasn't found" | Check `LITEROUTER_BASE_URL` (usually ends in `/v1`) and `LITEROUTER_MODEL` |
+| "rejected the API key" | Check `LITEROUTER_API_KEY` |
+| "being rate-limited" | Provider limits. Wait, use a different model, or lower `AI_MAX_CONCURRENCY` |
+| `/join` says voice isn't configured | Set `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` |
+| `/join` says FFmpeg isn't installed | See **FFmpeg** in section 5 |
+| Joins voice but no sound | Check the bot has **Speak** permission. Run `/voice info`, look for 🔇 messages in the text channel and check the console logs |
+| ElevenLabs "quota" error | Your ElevenLabs character allowance ran out. Wait for it to reset or upgrade |
+| Memories disappear after a restart | Storage isn't persistent: see sections 6 and 9 |
+| `database is locked` in the logs | Usually something outside the bot is holding the file open (for example a long copy). The bot waits up to 30 seconds and retries. Avoid opening the live database in other tools while it runs. Copy a backup instead |
+| Crashes repeatedly | The bot restarts itself with increasing delays. After 5 crashes in 15 minutes it exits with code 1 so the host's auto-restart can take over. Read the error just above that message in the console |
+
+Run **`python scripts/check_setup.py`** in the console for a full diagnosis. It never prints secrets.
+
+---
+
+## 13. How it works
+
+```
+main.py                  startup file → bot/main.py
+bot/
+  main.py                config + storage checks, restart loop, graceful shutdown
+  config.py              all environment variables, validated
+  logging_setup.py       logging that hides secrets
+  client.py              Discord client: events, mentions/replies, wiring
+  chat.py                conversation pipeline (shared by text, /speak, voice)
+  commands.py            slash commands
+  ai.py                  LiteRouter client (retries, rate limits), prompt builder,
+                         memory extractor
+  memory.py              SQLite-backed history + long-term memory + retrieval
+  database.py            SQLite connection/thread, schema, transactions, backups, restore
+  personality.py         loads config/personalities/*.toml
+  voice.py               voice channels: join/leave/queue/playback/idle-leave
+  tts/
+    base.py              provider interface + text cleanup/chunking
+    elevenlabs.py        ElevenLabs implementation
+config/personalities/    personality files (seris.toml, noct.toml)
+scripts/                 backup_db.py, restore_db.py, check_setup.py
+tests/                   automated tests
+```
+
+**One reply, step by step:**
+1. The message is saved to the channel's recent history (only messages addressed to Seris, and her replies, are stored, not the whole channel).
+2. Recent history for the channel is loaded, limited by message count and characters.
+3. **Memory retrieval:** your long-term memories are searched with SQLite full-text search (BM25 relevance), then ranked by relevance (55%), importance (30%) and recency (15%). Your most important "core" memories are always considered. Memories from DMs are left out in servers.
+4. The prompt combines the personality, the conversation rules, who you are (first met, message count, relationship) and the selected memories. Each user message is labelled with the speaker's name so Seris can tell people apart.
+5. LiteRouter generates the reply (with retries for timeouts, 5xx errors and 429 rate limits). If the reply is too similar to something she said recently, it's regenerated once.
+6. The reply is saved. Every few messages (or when you say something like "remember…"), a **background** job asks the AI to pull out *durable* facts as JSON. Only items of importance ≥ 3 are kept, and near-duplicates **update** existing memories instead of adding copies.
+
+**Adding another TTS provider:** subclass `TTSProvider` in `bot/tts/base.py`, implement `synthesize()`, and return it from `create_tts_provider()` in `bot/tts/__init__.py`.
+
+### Running locally (optional, needs a computer)
+```
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env        # fill in real values; set DATABASE_PATH=./data/seris.db and create ./data
+python main.py
+pytest                      # run the tests
+```
+
+---
+
+## 14. What was tested and what wasn't
+
+**Tested automatically in this repository (no credentials needed), 38 tests passing:**
+- Config validation, missing-variable errors, base URL clean-up
+- Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
+- Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
+- Memory: saving, de-duplication and updating, relevance retrieval, keeping each user's memories separate, hiding DM-private memories in servers, core memories, history limits, `/reset`, pruning, forget, clear and export
+- LiteRouter client against a local fake OpenAI-compatible server: auth header, model, 429 retry with Retry-After, 5xx retry, friendly auth errors that don't leak the key, automatic removal of unsupported penalty settings, stripping `<think>` blocks
+- A full conversation run (user message → reply → memory extraction → the memory being used in the next prompt) against the fake server
+- ElevenLabs client against a fake server (audio download, voice-not-found error, voice list), speech text clean-up and chunking
+- **FFmpeg → Opus decoding** with the exact audio source used for voice playback
+- Building the real bot object and **all slash commands serialised** exactly as they'd be sent to Discord, with the correct intents
+- Real startup: missing storage gives exit code 3. With valid storage the database is created, personalities load, and when Discord can't be reached it retries with backoff
+- Idle memory use measured at about 50 MB
+
+**Not tested, because it needs your credentials or hosting access:**
+- Actually logging in to Discord, syncing slash commands and replying in a server
+- Real LiteRouter responses (base URL and model name), and how well your chosen model follows the JSON memory format
+- Real ElevenLabs audio, and joining a real voice channel and playing audio there (including Discord's DAVE voice encryption, handled by discord.py 2.7 and `davey`)
+- Anything on FadeHost: Python version, GitHub connection, startup settings, whether FFmpeg is available, and **whether your storage path survives restarts and redeploys** (use section 9 to check)
