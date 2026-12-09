@@ -298,10 +298,13 @@ class SerisBot(commands.Bot):
     async def _on_voice_transcript(self, guild: discord.Guild, member: discord.Member, text: str) -> None:
         """Someone allowed spoke in voice: reply in the linked text channel and out loud."""
         if self.maintenance or not self.voice.is_active(guild):
+            log.info("Ignoring voice transcript: %s", "maintenance mode" if self.maintenance else "not in voice")
             return
         vc = self.voice.voice_client(guild)
-        if vc is None or member.voice is None or member.voice.channel is None or member.voice.channel.id != vc.channel.id:
-            return  # only answer people in the same voice channel
+        member_channel = getattr(getattr(member, "voice", None), "channel", None)
+        if vc is None or (member_channel is not None and member_channel.id != vc.channel.id):
+            log.info("Ignoring voice transcript from %s: not in my voice channel", member.id)
+            return
         channel_id = self.voice.linked_text_channel(guild.id)
         channel = self.get_channel(channel_id) if channel_id else None
         result = await self.conversation.respond(

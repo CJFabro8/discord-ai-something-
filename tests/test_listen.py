@@ -200,3 +200,18 @@ async def test_elevenlabs_stt(fake_scribe):
     assert await s.transcribe(pcm_to_wav_16k_mono(tone() * 10)) == "hello there"
     assert fake_scribe == {"model": "scribe_v1", "key": "el-key"}
     await s.close()
+
+
+@pytest.mark.skipif(not HAS_VOICE_RECV, reason="voice receive not installed")
+def test_sink_resolves_unknown_member_by_ssrc_and_counts():
+    discord.opus._load_default()
+    opus = discord.opus.Encoder().encode(tone(), 960)
+    c = UtteranceCollector(silence_seconds=1.0, min_speech_seconds=0.1, max_seconds=25, threshold=350)
+    sink = ListenSink(frozenset({ME}), c)
+    sink._voice_client = SimpleNamespace(
+        _connection=SimpleNamespace(dave_session=None), _get_id_from_ssrc=lambda ssrc: ME if ssrc == 1234 else None
+    )
+    sink.write(None, SimpleNamespace(packet=SimpleNamespace(ssrc=1234), opus=opus))  # member not cached
+    sink.write(None, SimpleNamespace(packet=SimpleNamespace(ssrc=999), opus=opus))  # truly unknown
+    assert sink.stats["decoded"] == 1 and sink.stats["unknown_user"] == 1 and sink.stats["loud"] == 1
+    assert ME in c._buffers
