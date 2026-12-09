@@ -235,6 +235,11 @@ Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.exam
 | `BACKUP_INTERVAL_HOURS` | `24` | How often to back up (`0` turns it off) |
 | `BOT_OWNER_IDS` | *(app owner)* | Comma-separated user IDs allowed to run `/memory backup` and toggle maintenance |
 | `HUSBAND_USER_IDS` | `889978165055873134` | Who can use `husband mode on/off` |
+| `GOSSIP_GUILD_IDS` | — | Server(s) where Seris may talk about drama and other servers |
+| `GOSSIP_USER_IDS` | `889978165055873134` | User(s) she'll gossip with in DMs |
+| `OBSERVE_RETENTION_DAYS` | `14` | How long raw server messages are kept |
+| `DIGEST_RETENTION_DAYS` | `180` | How long server diary entries are kept |
+| `DIGEST_MIN_MESSAGES` | `25` | New messages needed before a server gets a new diary entry (or 6 hours with at least 5) |
 | `MAINTENANCE_USER_IDS` | `889978165055873134` | Extra users (besides owners) who can use `seris maintenance on/off` |
 | `DEV_GUILD_ID` | — | A server ID where slash commands update instantly |
 | `CHAT_CHANNEL_IDS` | — | Channel IDs where Seris answers **every** message, with no mention needed |
@@ -276,6 +281,26 @@ Secrets are never printed. The logger hides the token and keys even if an error 
 - **Reply** to any of her messages to continue the thread.
 - **DM her.** Anything she learns in DMs is marked private 🔒 and **never** used in servers.
 - Several people can talk to her in the same channel. Each person has their own memories and relationship.
+
+### Server awareness and gossip
+
+Seris quietly remembers **what happens in every server she's in**, not just messages sent to her:
+
+- Every human message she can see is recorded. Bot messages, DMs and age-restricted channels are skipped.
+- About every 30 minutes she writes a short **server diary entry** for each busy server: drama and who was involved, arguments, announcements and running jokes. These entries are her long-term memory of each server (kept 180 days).
+- Raw messages are deleted after **14 days**, and a message deleted on Discord is deleted from her records too.
+
+**Where she'll talk about it:**
+
+| Where | What she does |
+|---|---|
+| The gossip server (`GOSSIP_GUILD_IDS`) | Talks freely about drama and what's happening in **all** her servers |
+| DMs with user `889978165055873134` (`GOSSIP_USER_IDS`) | Same: full gossip |
+| Any other server | Only uses recent chatter from the **current channel** to follow the conversation. She won't discuss drama or other servers there and brushes it off in character ("not here babe") |
+
+📱 **You do this:** set `GOSSIP_GUILD_IDS` to your gossip server's ID in FadeHost. To get it, long-press the server icon and tap **Copy Server ID** (needs Developer Mode). Until it's set, she only gossips in DMs with you.
+
+`/status` shows how many messages and diary entries she has, and whether gossip is allowed where you ran it.
 
 ### Voice
 
@@ -426,6 +451,7 @@ bot/
   chat.py                conversation pipeline (shared by text, /speak, voice)
   commands.py            slash commands
   text_commands.py       typed chat commands (husband mode, maintenance, help)
+  observer.py            server awareness: records server messages, writes server diaries, gossip rules
   ai.py                  LiteRouter client (retries, rate limits), prompt builder,
                          memory extractor
   memory.py              SQLite-backed history + long-term memory + retrieval
@@ -441,7 +467,7 @@ tests/                   automated tests
 ```
 
 **One reply, step by step:**
-1. The message is saved to the channel's recent history (only messages addressed to Seris, and her replies, are stored, not the whole channel).
+1. The message is saved to the channel's conversation history with Seris. Separately, every server message also goes into the short-lived server-awareness log (see "Server awareness and gossip").
 2. Recent history for the channel is loaded, limited by message count and characters.
 3. **Memory retrieval:** your long-term memories are searched with SQLite full-text search (BM25 relevance), then ranked by relevance (55%), importance (30%) and recency (15%). Your most important "core" memories are always considered. Memories from DMs are left out in servers.
 4. The prompt combines the personality, the conversation rules, who you are (first met, message count, relationship) and the selected memories. Each user message is labelled with the speaker's name so Seris can tell people apart.
@@ -463,7 +489,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 43 tests passing:**
+**Tested automatically in this repository (no credentials needed), 47 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
@@ -473,6 +499,7 @@ pytest                      # run the tests
 - ElevenLabs client against a fake server (audio download, voice-not-found error, voice list), speech text clean-up and chunking
 - **FFmpeg → Opus decoding** with the exact audio source used for voice playback
 - Chat commands: husband mode limited to its one user and changing the prompt, maintenance on/off permissions, persistence across restarts, and silence during maintenance
+- Server awareness: recording, skipping bots and age-restricted channels, deleting removed messages, diary summaries, expiry, and gossip being limited to the gossip server and DMs with the gossip user
 - Upgrading an existing database to the new schema while keeping its data and ID
 - Building the real bot object and **all slash commands serialised** exactly as they'd be sent to Discord, with the correct intents
 - Real startup: missing storage gives exit code 3. With valid storage the database is created, personalities load, and when Discord can't be reached it retries with backoff
