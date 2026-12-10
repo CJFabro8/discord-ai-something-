@@ -275,6 +275,73 @@ class ControlService:
             return f"Spoken replies {'on' if value else 'off'} in this server"
         raise ControlError("Unknown switch.")
 
+    # ------------------------------------------------------- private hangout
+    async def controller_user(self) -> discord.abc.User:
+        uid = next(iter(self.bot.settings.control_user_ids), None)
+        if uid is None:
+            raise ControlError("No controller user configured (CONTROL_USER_IDS).")
+        user = self.bot.get_user(uid)
+        if user is None:
+            try:
+                user = await self.bot.fetch_user(uid)
+            except discord.HTTPException as exc:
+                raise ControlError("Couldn't look up your Discord account.") from exc
+        return user
+
+    async def rp_state(self) -> dict:
+        from bot.roleplay import PRESETS, get_hangout, scope_for_user
+
+        user = await self.controller_user()
+        hangout = await get_hangout(self.bot.store, user.id)
+        rows = await self.bot.store.recent_history(scope_for_user(user.id), 40, 20000)
+        return {
+            "scenario": hangout.scenario if hangout else "",
+            "presets": PRESETS,
+            "messages": [
+                {"role": h.role, "name": h.author_name, "text": h.content, "at": h.created_at} for h in rows
+            ],
+        }
+
+    async def rp_set_scene(self, scenario: str) -> str:
+        from bot.roleplay import clear_hangout, set_hangout
+
+        user = await self.controller_user()
+        if not scenario.strip():
+            await clear_hangout(self.bot.store, user.id)
+            return "Setting cleared"
+        await set_hangout(self.bot.store, user.id, scenario)
+        return "Setting updated"
+
+    async def rp_send(self, text: str) -> str:
+        from bot.roleplay import Hangout, get_hangout, scope_for_user
+
+        if not text.strip():
+            raise ControlError("Say something first.")
+        user = await self.controller_user()
+        hangout = await get_hangout(self.bot.store, user.id) or Hangout(scenario="", started_at=0)
+        name = getattr(user, "display_name", None) or user.name
+        result = await self.bot.conversation.respond(
+            author=user, guild=None, channel_id=None, text=text.strip()[:4000],
+            scope=scope_for_user(user.id),
+            location=f"a private one-on-one hangout with {name} (outside the Discord servers)",
+            private_memories=False,  # remembered like it really happened, usable in Discord too
+            extra_instruction=hangout.prompt(name),
+        )
+        return result.text
+
+    async def rp_end(self) -> str:
+        """Save what happened into long-term memory now, then start a fresh session."""
+        from bot.roleplay import clear_hangout, scope_for_user
+
+        user = await self.controller_user()
+        scope = scope_for_user(user.id)
+        personality = await self.bot.conversation.personality_for(None)
+        name = getattr(user, "display_name", None) or user.name
+        saved = await self.bot.extractor.extract(user.id, name, scope, personality.name, private=False)
+        await self.bot.store.reset_scope(scope)
+        await clear_hangout(self.bot.store, user.id)
+        return f"Saved {saved} new memor{'y' if saved == 1 else 'ies'}. She'll remember this in Discord."
+
     async def set_personality(self, guild_id: int, key: str) -> str:
         if not self.bot.personalities.exists(key):
             raise ControlError("No such personality.")

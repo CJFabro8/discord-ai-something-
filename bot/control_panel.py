@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from aiohttp import web
 
+from bot.ai import AIError
 from bot.control import ControlError
 
 if TYPE_CHECKING:
@@ -51,6 +52,32 @@ def create_app(bot: "SerisBot", token: str) -> web.Application:
         except ValueError:
             return web.json_response({"error": "pick a channel"}, status=400)
         return web.json_response({"messages": await control.history(channel_id)})
+
+    async def rp_state(_: web.Request) -> web.Response:
+        try:
+            return web.json_response(await control.rp_state())
+        except ControlError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+
+    async def rp_action(request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+        except ValueError:
+            return web.json_response({"error": "bad request"}, status=400)
+        kind = request.match_info["kind"]
+        try:
+            if kind == "send":
+                return web.json_response({"ok": True, "reply": await control.rp_send(str(data.get("text", "")))})
+            if kind == "scene":
+                return web.json_response({"ok": True, "message": await control.rp_set_scene(str(data.get("scenario", "")))})
+            if kind == "end":
+                return web.json_response({"ok": True, "message": await control.rp_end()})
+        except (ControlError, AIError) as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        except Exception as exc:
+            log.exception("Hangout action %s failed", kind)
+            return web.json_response({"error": f"failed: {type(exc).__name__}"}, status=500)
+        return web.json_response({"error": "unknown action"}, status=404)
 
     async def action(request: web.Request) -> web.Response:
         try:
@@ -111,6 +138,8 @@ def create_app(bot: "SerisBot", token: str) -> web.Application:
     app.router.add_get("/", index)
     app.router.add_get("/api/state", state)
     app.router.add_get("/api/history", history)
+    app.router.add_get("/api/rp", rp_state)
+    app.router.add_post("/api/rp/{kind}", rp_action)
     app.router.add_post("/api/{kind}", action)
     return app
 

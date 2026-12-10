@@ -380,6 +380,8 @@ Then open `http://<your server address>:<port>/` in Safari and enter the token. 
 - **Voice:** join, leave, stop talking.
 - **Switches:** husband mode, wake word, spoken replies and maintenance, plus a personality picker.
 
+**Hangout tab (private roleplay that counts):** chat one-on-one with Seris on the panel, optionally in a setting. Pick a preset like 🚗 late-night drive, ☕ café or 🎬 movie night, or write your own. Use *asterisks* for actions and ((double parentheses)) to step outside the moment. She treats it as **really happening**: what you do together goes into her long-term memory as real events, so she can bring it up later in Discord. **End & remember** saves it straight away and starts a fresh session (she also saves memories on her own as you talk). Her boundaries still apply here.
+
 Tip: in Safari, tap Share → **Add to Home Screen** to use it like an app. Note that `.app` web addresses only work over HTTPS, so if `http://<name>.fadehost.app:<port>` won't load, use the server's IP address instead. ⚠️ I couldn't check whether FadeHost gives bots a public port and address. Look in your FadeHost panel for an allocated port or network address. If there isn't one, use the DM controls.
 
 To let other people control her too, add their IDs to `CONTROL_USER_IDS`.
@@ -597,6 +599,7 @@ bot/
   vision.py              image understanding + screen-watch frames
   control.py             remote control: DM commands and puppet mode
   control_panel.py       optional web control panel (token-protected)
+  roleplay.py            panel "Hangout": private scenes remembered as real events
   static/panel.html      the control panel page
 tools/screen_watch.py    runs on your PC: sends screen snapshots for Seris to watch
   tts/
@@ -630,7 +633,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 97 tests passing:**
+**Tested automatically in this repository (no credentials needed), 98 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
@@ -639,6 +642,7 @@ pytest                      # run the tests
 - A full conversation run (user message → reply → memory extraction → the memory being used in the next prompt) against the fake server
 - ElevenLabs client against a fake server (audio download, voice-not-found error, voice list), speech text clean-up and chunking
 - **FFmpeg → Opus decoding** with the exact audio source used for voice playback
+- Hangout: scene prompt, separate chat history, and "End & remember" saving a non-private memory she can use in servers
 - Remote control: channel-link parsing, DM commands, puppet mode on/off, normal DMs still treated as chat, and the web panel's token check and actions
 - Fast voice: streamed AI replies split into sentences (first one released early, hidden reasoning removed), short first speech chunk, and streamed replies still saved to history
 - Vision: images reaching the vision model as content parts, falling back when a model can't read images, screen-frame rules (owner only, freshness, rate limit), unrecorded screen turns, the screen-watch script's change detection and upload format, and the English reply rule

@@ -68,6 +68,14 @@ textarea{min-height:88px;resize:vertical}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 18px);transform:translateX(-50%) translateY(120px);background:#25262b;border:1px solid var(--line);padding:10px 16px;border-radius:12px;font-size:14px;transition:.25s;max-width:90vw;z-index:9;opacity:0;pointer-events:none}
 .toast.show{transform:translateX(-50%) translateY(0);opacity:1}.toast.bad{border-color:#6b2a2a;color:#ffb3b3}
 #login .lock{font-size:40px;text-align:center;margin:8px 0}
+.tabs{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px;gap:4px;margin-bottom:12px}
+.tabs button{all:unset;text-align:center;padding:10px;border-radius:10px;color:var(--dim);font-weight:600;cursor:pointer}
+.tabs button.on{background:var(--card2);color:var(--text)}
+.rpchat{max-height:none;min-height:42vh;height:52vh}
+.msg.rp em{color:#c9b6ff}
+.typing{align-self:flex-start;color:var(--dim);font-size:14px;padding:6px 4px}
+.typing span{animation:pulse 1s infinite}.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
+.scenebar{font-size:13.5px;color:var(--dim);margin-bottom:8px}.scenebar b{color:var(--text);font-weight:600}
 </style>
 </head>
 <body>
@@ -84,6 +92,32 @@ textarea{min-height:88px;resize:vertical}
 </div>
 
 <div id="panel" hidden>
+  <div class="tabs" id="tabs">
+    <button data-tab="control">🎛️ Control</button>
+    <button data-tab="rp">💬 Hangout</button>
+  </div>
+
+  <div id="view-rp" hidden>
+    <div class="card">
+      <h2>Setting <button onclick="setScene('')">Clear</button></h2>
+      <input type="text" id="scene" placeholder="where are you two / what are you doing? (optional)">
+      <div class="phrases" id="presets"></div>
+      <div class="row"><button class="btn" onclick="setScene($('scene').value)">Set the scene</button></div>
+    </div>
+    <div class="card">
+      <h2>Just you two</h2>
+      <div class="scenebar" id="scenebar"></div>
+      <div class="chat rpchat" id="rpchat"><div class="empty">Say hi. Whatever happens here, she remembers like it really happened.</div></div>
+      <textarea id="rptext" placeholder="talk to her… use *asterisks* for actions" style="margin-top:10px;min-height:70px"></textarea>
+      <div class="row">
+        <button class="btn primary" id="rpsend" onclick="rpSend()">Send</button>
+      </div>
+      <div class="row"><button class="btn" onclick="rpEnd()">End &amp; remember</button></div>
+      <div class="hint">"End &amp; remember" saves this into her memory now and starts a fresh session. She also saves memories on her own as you talk. Use ((double parentheses)) to step outside the moment.</div>
+    </div>
+  </div>
+
+  <div id="view-control">
   <div class="card">
     <h2>Where</h2>
     <div class="grid2">
@@ -135,6 +169,7 @@ textarea{min-height:88px;resize:vertical}
   <div class="card">
     <h2>Activity <button onclick="clearLog()">Clear</button></h2>
     <div class="log" id="log"><div>Nothing yet</div></div>
+  </div>
   </div>
 </div>
 
@@ -212,7 +247,7 @@ async function load() {
     state = await api('/api/state');
     $('login').hidden = true; $('panel').hidden = false;
     fillSelect($('guild'), state.guilds.map(g => ({ id: g.id, name: g.name })), LS.get('guild'));
-    renderGuild(); renderSwitches(); loadHistory(true);
+    renderGuild(); renderSwitches(); loadHistory(true); if (tab === 'rp') rpLoad();
   } catch (e) { toast(e.message, true) }
 }
 
@@ -322,6 +357,66 @@ $('text').addEventListener('keydown', e => {
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshState(); loadHistory(false) } });
 
+/* tabs */
+let tab = LS.get('tab', 'control');
+function setTab(t) {
+  tab = t; LS.set('tab', t);
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  $('view-control').hidden = t !== 'control'; $('view-rp').hidden = t !== 'rp';
+  if (t === 'rp' && !$('panel').hidden) rpLoad();
+}
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+
+/* hangout */
+let rpBusy = false, rpPresets = [];
+function fmtRp(text) { return esc(text).replace(/\*([^*\n]{1,300})\*/g, '<em>*$1*</em>') }
+function renderRp(messages, pending) {
+  const box = $('rpchat');
+  if (!messages.length && !pending) { box.innerHTML = '<div class="empty">Say hi. Whatever happens here, she remembers like it really happened.</div>'; return }
+  box.innerHTML = messages.map(m =>
+    `<div class="msg rp ${m.role === 'assistant' ? 'me' : ''}"><span class="who">${esc(m.name)} · ${time(m.at)}</span>${fmtRp(m.text)}</div>`
+  ).join('') + (pending ? '<div class="typing">typing<span>.</span><span>.</span><span>.</span></div>' : '');
+  box.scrollTop = box.scrollHeight;
+}
+let rpMessages = [];
+async function rpLoad() {
+  try {
+    const r = await api('/api/rp');
+    rpMessages = r.messages; rpPresets = r.presets;
+    $('scene').value = r.scenario || '';
+    $('scenebar').innerHTML = r.scenario ? 'Scene: <b>' + esc(r.scenario) + '</b>' : 'No setting, just hanging out';
+    $('presets').innerHTML = rpPresets.map(p => `<span class="phrase" data-p="${p.id}">${esc(p.name)}</span>`).join('');
+    $('presets').querySelectorAll('.phrase').forEach(el => el.onclick = () => {
+      const p = rpPresets.find(x => x.id === el.dataset.p); if (p) { $('scene').value = p.scenario; setScene(p.scenario) }
+    });
+    renderRp(rpMessages, rpBusy);
+  } catch (e) { toast(e.message, true) }
+}
+async function setScene(scenario) {
+  try { const r = await api('/api/rp/scene', { scenario }); toast('✅ ' + r.message); log('Hangout: ' + r.message); rpLoad() }
+  catch (e) { toast(e.message, true) }
+}
+async function rpSend() {
+  const text = $('rptext').value.trim();
+  if (!text || rpBusy) return;
+  rpBusy = true; $('rpsend').disabled = true; $('rptext').value = '';
+  rpMessages.push({ role: 'user', name: 'you', text, at: Date.now() / 1000 });
+  renderRp(rpMessages, true);
+  try { await api('/api/rp/send', { text }); }
+  catch (e) { toast(e.message, true); $('rptext').value = text }
+  finally { rpBusy = false; $('rpsend').disabled = false; rpLoad() }
+}
+async function rpEnd() {
+  if (!confirm('End this hangout and save it to her memory?')) return;
+  toast('Saving to her memory…');
+  try { const r = await api('/api/rp/end', {}); toast('✅ ' + r.message); log('Hangout ended: ' + r.message); rpLoad() }
+  catch (e) { toast(e.message, true) }
+}
+$('rptext').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.matchMedia('(pointer:fine)').matches) { e.preventDefault(); rpSend() }
+});
+
+setTab(tab);
 setMode(mode); renderPhrases(); renderLog();
 if (tok()) load();
 setInterval(refreshState, 10000);
