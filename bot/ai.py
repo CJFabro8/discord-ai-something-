@@ -340,7 +340,11 @@ def build_messages(
             "(1-4 sentences), with no markdown, lists, emoji, code blocks or URLs."
         )
     else:
-        rules.append("Keep replies natural and reasonably concise unless someone asks for detail. Light Discord markdown is fine.")
+        rules.append(
+            "Reply length: 1-6 sentences, never more. Default to one or two short sentences (often a single line) for "
+            "banter and reactions; go longer, up to six, only when the topic calls for it or you genuinely feel like "
+            "saying more. Light Discord markdown is fine."
+        )
     system.append("## Conversation rules\n" + "\n".join(f"- {r}" for r in rules))
 
     profile_lines = [f"You are currently replying to **{speaker.display_name}** (Discord user {speaker.user_id})."]
