@@ -211,27 +211,75 @@ class ControlService:
         lines.append(f"Puppet target: {'#' + ch.name if ch else 'off'}")
         return "\n".join(lines) or "I'm not in any servers."
 
-    def state(self) -> dict:
+    async def state(self) -> dict:
         """Snapshot for the web panel."""
+        bot = self.bot
+        controller = next(iter(bot.settings.control_user_ids), None)
         guilds = []
-        for g in self.bot.guilds:
+        for g in bot.guilds:
             me = g.me
             text = [
                 {"id": str(c.id), "name": c.name}
                 for c in g.text_channels
                 if c.permissions_for(me).send_messages and c.permissions_for(me).view_channel
             ]
-            voice = [
-                {"id": str(c.id), "name": c.name}
-                for c in g.voice_channels
-                if c.permissions_for(me).connect
-            ]
-            vc = self.bot.voice.voice_client(g)
+            voice = [{"id": str(c.id), "name": c.name} for c in g.voice_channels if c.permissions_for(me).connect]
+            vc = bot.voice.voice_client(g)
+            gs = await bot.store.guild_settings(g.id)
+            personality = await bot.conversation.personality_for(g.id)
             guilds.append({
                 "id": str(g.id), "name": g.name, "text_channels": text, "voice_channels": voice,
                 "connected_voice": vc.channel.name if vc else None,
+                "speaking": bot.voice.is_busy(g.id) if vc else False,
+                "personality": personality.key, "autospeak": bool(gs.get("autospeak", 1)),
             })
-        return {"guilds": guilds, "maintenance": self.bot.maintenance}
+        latency = bot.latency
+        return {
+            "name": bot.user.name if bot.user else "Seris",
+            "latency_ms": round(latency * 1000) if latency == latency else None,  # NaN when not connected
+            "maintenance": bot.maintenance,
+            "husband_mode": bool(controller and await bot.store.husband_mode(controller)),
+            "wake_word": bool(controller and bot.listener.needs_name(controller)),
+            "personalities": [{"id": p.key, "name": p.name} for p in bot.personalities.all()],
+            "guilds": guilds,
+        }
+
+    async def history(self, channel_id: int, limit: int = 20) -> list[dict]:
+        rows = await self.bot.store.recent_history(f"c:{channel_id}", limit, 6000)
+        return [
+            {"role": h.role, "name": h.author_name, "text": h.content[:600], "voice": h.source == "voice", "at": h.created_at}
+            for h in rows
+        ]
+
+    async def toggle(self, name: str, value: bool, guild_id: int | None = None) -> str:
+        bot = self.bot
+        controller = next(iter(bot.settings.control_user_ids), None)
+        if name == "maintenance":
+            await bot.set_maintenance(value)
+            return f"Maintenance {'on' if value else 'off'}"
+        if name == "husband":
+            if controller is None or controller not in bot.settings.husband_user_ids:
+                raise ControlError("Husband mode isn't available for this account.")
+            await bot.store.set_flag(f"husband_mode:{controller}", "1" if value else None)
+            return f"Husband mode {'on' if value else 'off'}"
+        if name == "wake":
+            if controller is None:
+                raise ControlError("No controller configured.")
+            bot.listener.name_required_for[controller] = value
+            await bot.store.set_flag(f"listen_require_name:{controller}", "1" if value else "0")
+            return "Voice: only answers when you say her name" if value else "Voice: answers everything you say"
+        if name == "autospeak":
+            if guild_id is None:
+                raise ControlError("Pick a server.")
+            await bot.store.update_guild_settings(guild_id, autospeak=int(value))
+            return f"Spoken replies {'on' if value else 'off'} in this server"
+        raise ControlError("Unknown switch.")
+
+    async def set_personality(self, guild_id: int, key: str) -> str:
+        if not self.bot.personalities.exists(key):
+            raise ControlError("No such personality.")
+        await self.bot.store.update_guild_settings(guild_id, personality=key)
+        return f"Personality set to {self.bot.personalities.get(key).name}"
 
 
 async def handle_dm_control(bot: "SerisBot", message: discord.Message) -> bool:

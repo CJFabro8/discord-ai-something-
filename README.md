@@ -373,7 +373,14 @@ For `<channel>`, long-press a channel → **Copy Link** and paste it (a `#mentio
 - `CONTROL_PANEL_TOKEN`: a long password you make up. Anyone who has it can control her, so keep it private.
 - A port: `CONTROL_PANEL_PORT`, or the `SERVER_PORT` / `PORT` your host provides.
 
-Then open `http://<your server address>:<port>/` in Safari and enter the token. ⚠️ I couldn't check whether FadeHost gives bots a public port and address. Look in your FadeHost panel for an allocated port or network address. If there isn't one, use the DM controls.
+Then open `http://<your server address>:<port>/` in Safari and enter the token. The panel shows:
+- **Status:** online and latency, voice channel, whether she's talking, maintenance, husband mode.
+- **Conversation:** the channel's recent conversation with her, refreshed automatically.
+- **Talk as Seris:** Post, Voice (say it in VC), Voice message, or Her words (she writes it), plus saved quick phrases.
+- **Voice:** join, leave, stop talking.
+- **Switches:** husband mode, wake word, spoken replies and maintenance, plus a personality picker.
+
+Tip: in Safari, tap Share → **Add to Home Screen** to use it like an app. Note that `.app` web addresses only work over HTTPS, so if `http://<name>.fadehost.app:<port>` won't load, use the server's IP address instead. ⚠️ I couldn't check whether FadeHost gives bots a public port and address. Look in your FadeHost panel for an allocated port or network address. If there isn't one, use the DM controls.
 
 To let other people control her too, add their IDs to `CONTROL_USER_IDS`.
 
@@ -590,6 +597,7 @@ bot/
   vision.py              image understanding + screen-watch frames
   control.py             remote control: DM commands and puppet mode
   control_panel.py       optional web control panel (token-protected)
+  static/panel.html      the control panel page
 tools/screen_watch.py    runs on your PC: sends screen snapshots for Seris to watch
   tts/
     base.py              provider interface + text cleanup/chunking
@@ -622,7 +630,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 96 tests passing:**
+**Tested automatically in this repository (no credentials needed), 97 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
