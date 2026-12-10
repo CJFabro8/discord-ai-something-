@@ -221,6 +221,7 @@ textarea{min-height:88px;resize:vertical}
     <div class="sw"><div>Wake word<small>In voice, only answer when you say "Seris"</small></div><label class="toggle"><input type="checkbox" id="t_wake" onchange="toggle('wake',this)"><span></span></label></div>
     <div class="sw"><div>Spoken replies<small>Answer out loud in this server's voice chat</small></div><label class="toggle"><input type="checkbox" id="t_autospeak" onchange="toggle('autospeak',this)"><span></span></label></div>
     <div class="sw"><div>Maintenance<small>Switch her off everywhere</small></div><label class="toggle"><input type="checkbox" id="t_maintenance" onchange="toggle('maintenance',this)"><span></span></label></div>
+    <div class="sw"><div>Bond with you<small id="bondinfo">…</small></div><span id="bondstage" class="chip">…</span></div>
     <label for="personality">Personality (this server)</label>
     <select id="personality" onchange="setPersonality()"></select>
   </div>
@@ -295,7 +296,13 @@ function renderGuild() {
   renderChips();
 }
 
+function renderBond() {
+  const b = state.bond; if (!b) return;
+  $('bondstage').textContent = b.label;
+  $('bondinfo').textContent = `${b.points} pts · ${b.days} days` + (b.next ? ` · next: ${b.next.label} at ${b.next.points} pts + ${b.next.days} days` : ' · max');
+}
 function renderSwitches() {
+  renderBond();
   $('t_husband').checked = state.husband_mode;
   $('t_wake').checked = state.wake_word;
   $('t_maintenance').checked = state.maintenance;

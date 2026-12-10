@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 
 import discord
 
+from bot.bond import get_bond
 from bot.chat import SAFE_MENTIONS, split_message
 from bot.memory import scope_for
 
@@ -240,6 +241,7 @@ class ControlService:
             "maintenance": bot.maintenance,
             "husband_mode": bool(controller and await bot.store.husband_mode(controller)),
             "wake_word": bool(controller and bot.listener.needs_name(controller)),
+            "bond": (await get_bond(bot.store, controller)).to_dict() if controller else None,
             "personalities": [{"id": p.key, "name": p.name} for p in bot.personalities.all()],
             "guilds": guilds,
         }
