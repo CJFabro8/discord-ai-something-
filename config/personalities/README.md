@@ -18,6 +18,8 @@ After the host pulls the change (redeploy/restart), run `/personality reload` in
 | `example_lines`        | no       | Sample lines for tone (never repeated verbatim)                  |
 | `boundaries`           | no       | Rules the character always follows                               |
 | `greeting`             | no       | Spoken when joining a voice channel                              |
+| `appearance`           | no       | What the character looks like (kept consistent, shown on the panel) |
+| `surroundings`         | no       | Their usual space / vibe                                         |
 | `voice_id`             | no       | ElevenLabs voice for this personality                            |
 | `temperature`          | no       | Creativity, 0.0–1.5 (default from `AI_TEMPERATURE`)              |
 

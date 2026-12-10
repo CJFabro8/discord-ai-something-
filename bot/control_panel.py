@@ -43,6 +43,9 @@ def create_app(bot: "SerisBot", token: str) -> web.Application:
     async def index(_: web.Request) -> web.Response:
         return web.Response(text=PAGE, content_type="text/html", headers={"Cache-Control": "no-store"})
 
+    async def avatar(_: web.Request) -> web.Response:
+        return web.FileResponse(STATIC / "avatar.webp", headers={"Cache-Control": "max-age=86400"})
+
     async def state(_: web.Request) -> web.Response:
         return web.json_response(await control.state())
 
@@ -136,6 +139,7 @@ def create_app(bot: "SerisBot", token: str) -> web.Application:
 
     app = web.Application(middlewares=[auth], client_max_size=64 * 1024)
     app.router.add_get("/", index)
+    app.router.add_get("/avatar.webp", avatar)
     app.router.add_get("/api/state", state)
     app.router.add_get("/api/history", history)
     app.router.add_get("/api/rp", rp_state)
@@ -153,4 +157,5 @@ async def start_panel(bot: "SerisBot", token: str, port: int) -> web.AppRunner:
     return runner
 
 
-PAGE = (Path(__file__).resolve().parent / "static" / "panel.html").read_text(encoding="utf-8")
+STATIC = Path(__file__).resolve().parent / "static"
+PAGE = (STATIC / "panel.html").read_text(encoding="utf-8")

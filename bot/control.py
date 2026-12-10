@@ -294,7 +294,13 @@ class ControlService:
         user = await self.controller_user()
         hangout = await get_hangout(self.bot.store, user.id)
         rows = await self.bot.store.recent_history(scope_for_user(user.id), 40, 20000)
+        personality = self.bot.personalities.get(None) if hasattr(self.bot, "personalities") else None
         return {
+            "about": {
+                "name": personality.name if personality else "Seris",
+                "appearance": " ".join(personality.appearance.split()) if personality else "",
+                "surroundings": " ".join(personality.surroundings.split()) if personality else "",
+            },
             "scenario": hangout.scenario if hangout else "",
             "presets": PRESETS,
             "messages": [
