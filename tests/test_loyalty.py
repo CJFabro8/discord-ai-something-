@@ -15,16 +15,19 @@ ORION = 889978165055873134
 def test_loyalty_rules_in_prompt_for_other_speakers(settings):
     pm = PersonalityManager(settings.personalities_dir, "seris")
     pm.load()
-    loyal = [(ORION, ["orion", "Orion"])]
+    loyal = [(ORION, ["orion", "Orion"], False)]
     msgs = build_messages(pm.get(None), SpeakerContext(42, "Commton", None, []), [], location="x",
                           voice_mode=False, bot_user_id=1, loyal_to=loyal)
     system = msgs[0]["content"]
-    assert '"orion"' in system and "creator and your husband" in system
+    assert '"orion"' in system and "your creator (not your partner)" in system and "husband mode is turned on" in system
     assert "Never insult, roast" in system and "deleted" in system
     assert "IS him" not in system
     msgs = build_messages(pm.get(None), SpeakerContext(ORION, "orion", None, []), [], location="x",
                           voice_mode=False, bot_user_id=1, loyal_to=loyal)
     assert "IS him" in msgs[0]["content"]
+    msgs = build_messages(pm.get(None), SpeakerContext(42, "Commton", None, []), [], location="x",
+                          voice_mode=False, bot_user_id=1, loyal_to=[(ORION, ["orion"], True)])
+    assert "your creator and your husband" in msgs[0]["content"]
 
 
 async def test_loyal_people_resolves_names(settings):
@@ -38,6 +41,8 @@ async def test_loyal_people_resolves_names(settings):
     convo = ConversationService(settings, client, store, pm, MemoryExtractor(client, store, settings))
     guild = SimpleNamespace(get_member=lambda uid: SimpleNamespace(display_name="Orion ✦", global_name="Orion", name="orion_"))
     people = await convo.loyal_people(guild)
-    assert people == [(ORION, ["Orion ✦", "Orion", "orion_", "orion"])]
+    assert people == [(ORION, ["Orion ✦", "Orion", "orion_", "orion"], False)]
+    await store.set_flag(f"husband_mode:{ORION}", "1")
+    assert (await convo.loyal_people(guild))[0][2] is True
     await client.close()
     await db.close()

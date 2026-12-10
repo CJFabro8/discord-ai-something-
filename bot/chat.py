@@ -112,8 +112,8 @@ class ConversationService:
             lock = self._scope_locks[scope] = asyncio.Lock()
         return lock
 
-    async def loyal_people(self, guild: discord.Guild | None) -> list[tuple[int, list[str]]]:
-        """Her creator/husband(s) with every name people might call them, so she recognises mentions."""
+    async def loyal_people(self, guild: discord.Guild | None) -> list[tuple[int, list[str], bool]]:
+        """Her creator(s) with every name people might call them, and whether husband mode is on for them."""
         people = []
         for uid in sorted(self.settings.husband_user_ids | self.settings.owner_ids):
             names: list[str] = []
@@ -124,7 +124,8 @@ class ConversationService:
             row = await self.store.get_user(uid)
             if row and row.get("display_name") and row["display_name"] not in names:
                 names.append(row["display_name"])
-            people.append((uid, names))
+            husband = uid in self.settings.husband_user_ids and await self.store.husband_mode(uid)
+            people.append((uid, names, husband))
         return people
 
     async def personality_for(self, guild_id: int | None) -> Personality:
