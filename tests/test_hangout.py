@@ -43,7 +43,7 @@ async def test_story_flow(provider, env):  # noqa: F811
     system = body["messages"][0]["content"]
     assert "You are the Narrator" in system and "Seris is a character you portray" in system
     assert "Late-night drive" in system and "silver-white hair" in system
-    assert "Never write orion's actions" in system and "close, not a couple" in system
+    assert "Never write orion's actions" in system and "haven't known him long" in system
     assert body["messages"][1] == {"role": "user", "content": "orion: *rolls the window down*"}
 
     # Nothing memorized while playing.

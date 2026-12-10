@@ -12,6 +12,7 @@ import discord
 
 from bot.ai import AIError, AIVisionUnsupported, LiteRouterClient, MemoryExtractor, SpeakerContext, build_messages, is_repetitive
 from bot.config import Settings
+from bot.bond import add_point, get_bond
 from bot.memory import MemoryStore, scope_for
 from bot.personality import Personality, PersonalityManager
 
@@ -112,8 +113,8 @@ class ConversationService:
             lock = self._scope_locks[scope] = asyncio.Lock()
         return lock
 
-    async def loyal_people(self, guild: discord.Guild | None) -> list[tuple[int, list[str], bool]]:
-        """Her creator(s) with every name people might call them, and whether husband mode is on for them."""
+    async def loyal_people(self, guild: discord.Guild | None) -> list[tuple]:
+        """Her creator(s): names people might call them, husband mode, and current bond stage."""
         people = []
         for uid in sorted(self.settings.husband_user_ids | self.settings.owner_ids):
             names: list[str] = []
@@ -125,7 +126,7 @@ class ConversationService:
             if row and row.get("display_name") and row["display_name"] not in names:
                 names.append(row["display_name"])
             husband = uid in self.settings.husband_user_ids and await self.store.husband_mode(uid)
-            people.append((uid, names, husband))
+            people.append((uid, names, husband, (await get_bond(self.store, uid)).stage))
         return people
 
     async def personality_for(self, guild_id: int | None) -> Personality:
@@ -160,6 +161,8 @@ class ConversationService:
 
         async with self._lock(scope):
             user_row = await self.store.touch_user(author.id, display_name, count_message=record)
+            if record and author.id in (self.settings.husband_user_ids | self.settings.owner_ids):
+                await add_point(self.store, author.id)  # the bond grows slowly as they talk
             if record:
                 await self.store.add_message(
                     scope=scope,

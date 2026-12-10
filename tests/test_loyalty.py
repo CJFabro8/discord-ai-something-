@@ -20,7 +20,7 @@ def test_loyalty_rules_in_prompt_for_other_speakers(settings):
                           voice_mode=False, bot_user_id=1, loyal_to=loyal)
     system = msgs[0]["content"]
     assert '"orion"' in system and "your creator (not your partner)" in system and "husband mode is turned on" in system
-    assert "Never insult, roast" in system and "deleted" in system
+    assert "never insult, mock" in system and "deleted" in system
     assert "IS him" not in system
     msgs = build_messages(pm.get(None), SpeakerContext(ORION, "orion", None, []), [], location="x",
                           voice_mode=False, bot_user_id=1, loyal_to=loyal)
@@ -41,7 +41,8 @@ async def test_loyal_people_resolves_names(settings):
     convo = ConversationService(settings, client, store, pm, MemoryExtractor(client, store, settings))
     guild = SimpleNamespace(get_member=lambda uid: SimpleNamespace(display_name="Orion ✦", global_name="Orion", name="orion_"))
     people = await convo.loyal_people(guild)
-    assert people == [(ORION, ["Orion ✦", "Orion", "orion_", "orion"], False)]
+    assert people[0][:3] == (ORION, ["Orion ✦", "Orion", "orion_", "orion"], False)
+    assert people[0][3].key == "new"
     await store.set_flag(f"husband_mode:{ORION}", "1")
     assert (await convo.loyal_people(guild))[0][2] is True
     await client.close()

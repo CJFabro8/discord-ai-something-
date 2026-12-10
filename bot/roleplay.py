@@ -106,9 +106,11 @@ def content_rules(mature: bool) -> str:
 
 
 def narrator_system(p: Personality, player: str, scenario: str, married: bool,
-                    style: str = "", notes: str = "", mature: bool = False) -> str:
+                    style: str = "", notes: str = "", mature: bool = False, bond: str = "") -> str:
     relation = (f"{p.name} and {player} are married; she's openly affectionate with him in her own dry way."
-                if married else f"{p.name} knows {player} well and is loyal to him; they're close, not a couple.")
+                if married else (f"{p.name} is loyal to {player}. Where her feelings for him are right now: {bond} "
+                                 "Let any romance build from there gradually; don't rush it."
+                                 if bond else f"{p.name} knows {player} and is loyal to him; they're not a couple."))
     return "\n\n".join([
         f"You are the Narrator of an interactive story. {player} plays himself (the player). {p.name} is a character "
         "you portray, along with everyone else in the world.",
@@ -133,9 +135,9 @@ def narrator_system(p: Personality, player: str, scenario: str, married: bool,
 
 def build_messages(p: Personality, player: str, scenario: str, married: bool,
                    history: list[HistoryMessage], extra: str | None = None,
-                   style: str = "", notes: str = "", mature: bool = False) -> list[dict[str, str]]:
+                   style: str = "", notes: str = "", mature: bool = False, bond: str = "") -> list[dict[str, str]]:
     messages: list[dict[str, str]] = [
-        {"role": "system", "content": narrator_system(p, player, scenario, married, style, notes, mature)}
+        {"role": "system", "content": narrator_system(p, player, scenario, married, style, notes, mature, bond)}
     ]
     for h in history:
         if h.role == "assistant":
@@ -259,7 +261,10 @@ class StoryService:
         style, notes, mature = await self._style(user_id)
         if mature:
             await self.store.set_flag(f"story_was_mature:{user_id}", "1")
-        messages = build_messages(p, player, await self.scenario(user_id), married, history, extra, style, notes, mature)
+        from bot.bond import get_bond
+
+        bond = (await get_bond(self.store, user_id)).stage.feelings
+        messages = build_messages(p, player, await self.scenario(user_id), married, history, extra, style, notes, mature, bond)
         text = await self.ai.chat(messages, model=await self.model(), max_tokens=500)
         await self.store.add_message(scope=scope_for_user(user_id), guild_id=None, channel_id=None, user_id=None,
                                      role="assistant", author_name=NARRATOR, content=text)

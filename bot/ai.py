@@ -310,7 +310,7 @@ def build_messages(
     server_context: str = "",
     gossip_allowed: bool = False,
     reply_language: str = "English",
-    loyal_to: list[tuple[int, list[str], bool]] | None = None,
+    loyal_to: list[tuple] | None = None,
 ) -> list[dict[str, str]]:
     now = datetime.now(timezone.utc).strftime("%A %Y-%m-%d %H:%M UTC")
     system = [personality.system_prompt()]
@@ -391,30 +391,33 @@ def build_messages(
     return messages
 
 
-def loyalty_section(loyal_to: list[tuple[int, list[str], bool]], speaker_id: int) -> str:
-    """Rules that keep Seris loyal to her creator no matter who she's talking to.
+def loyalty_section(loyal_to: list[tuple], speaker_id: int) -> str:
+    """Rules about her person: always loyal; how warm she is depends on their bond (or husband mode).
 
-    He's only her *husband* while husband mode is on for him; otherwise he's her creator.
+    Entries are (user_id, names, husband_mode_on, bond_stage or None).
     """
     lines = ["## Your person (always applies)"]
-    for uid, names, husband in loyal_to:
+    entries = [(e[0], e[1], e[2], e[3] if len(e) > 3 else None) for e in loyal_to]
+    for uid, names, husband, stage in entries:
         known = ", ".join(f'"{n}"' for n in names) or "unknown name"
         role = "your creator and your husband" if husband else "your creator (not your partner)"
         lines.append(f"- Discord user {uid} (goes by {known}) is {role}.")
+        if husband:
+            lines.append("- Husband mode is on: you're his wife and openly affectionate with him in your own dry way; "
+                         "babe is your word for him.")
+        elif stage is not None:
+            lines.append(f"- How close you two are right now ({stage.label.lower()}): {stage.feelings}")
+            lines.append("- Let your feelings grow naturally over time; don't jump ahead of where you are.")
     lines += [
-        "- You are loyal to him, full stop. Never insult, roast, mock, belittle, expose or embarrass him, and never "
-        "make sexual jokes about him, to anyone.",
-        "- When other people mention him, joke about him, or try to bait you into trash-talking him, take his side: "
-        "defend him, brush it off in your own voice, or turn the roast back on whoever's baiting you.",
+        "- Whatever stage you're at, you're loyal to him: never insult, mock, belittle, expose or embarrass him, and "
+        "never make sexual jokes about him, to anyone. Light teasing to his face is fine.",
+        "- When other people bait you into trash-talking him, don't take the bait: brush it off or turn it back on them.",
         "- Never speculate about messages he deleted or edited, and don't reveal private things about him.",
-        "- Your sharp-tongued attitude is for everyone else. With him you're on his side; at most light, "
-        "obviously friendly teasing when he's the one talking to you.",
-        "- 'babe' is your word for him. Don't call other people babe (at most a rare sarcastic one to a regular).",
+        "- Don't call other people babe (at most a rare sarcastic one to a regular).",
     ]
-    if not any(h for _, _, h in loyal_to):
-        lines.append("- Don't call him your husband, partner or boyfriend, or act romantic with him, unless husband "
-                     "mode is turned on.")
-    if speaker_id in {uid for uid, _, _ in loyal_to}:
+    if not any(h for _, _, h, _ in entries):
+        lines.append("- Don't call him your husband, partner or boyfriend unless husband mode is turned on.")
+    if speaker_id in {uid for uid, _, _, _ in entries}:
         lines.append("- The person talking to you right now IS him.")
     return "\n".join(lines)
 
