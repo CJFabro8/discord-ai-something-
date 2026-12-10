@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1012">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Seris</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0f1012;--card:#18191c;--card2:#1f2024;--line:#2a2c31;--text:#ececef;--dim:#8f929a;
+  --acc:#9b6bff;--acc2:#7c4dff;--ok:#3ecf8e;--warn:#f5b74f;--bad:#ff6b6b;--r:16px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+body{padding:calc(env(safe-area-inset-top) + 8px) 14px calc(env(safe-area-inset-bottom) + 28px);max-width:640px;margin:0 auto}
+header{position:sticky;top:0;z-index:5;background:linear-gradient(var(--bg) 75%,transparent);padding:8px 0 12px;margin:0 -2px}
+.brand{display:flex;align-items:center;gap:10px}
+.avatar{width:38px;height:38px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#c9b6ff,#6b45d8);display:grid;place-items:center;font-weight:700}
+.brand h1{font-size:20px;margin:0;flex:1}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.chip{font-size:12.5px;padding:4px 10px;border-radius:999px;background:var(--card2);border:1px solid var(--line);color:var(--dim);display:inline-flex;align-items:center;gap:6px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--dim)}
+.chip.ok .dot{background:var(--ok)}.chip.bad .dot{background:var(--bad)}.chip.warn{color:var(--warn);border-color:#5a4520}.chip.live .dot{background:var(--acc);animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:12px}
+.card h2{font-size:13px;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;margin:0 0 10px;display:flex;justify-content:space-between;align-items:center}
+.card h2 button{all:unset;color:var(--acc);font-size:13px;text-transform:none;letter-spacing:0;cursor:pointer}
+label{display:block;color:var(--dim);font-size:13px;margin:10px 0 5px}
+select,textarea,input[type=password],input[type=text]{width:100%;background:#0b0c0e;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px;font:inherit;outline:none}
+select:focus,textarea:focus,input:focus{border-color:var(--acc)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button{font:inherit}
+.btn{background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px;font-weight:600;cursor:pointer;width:100%}
+.btn:active{transform:scale(.98)}.btn.primary{background:var(--acc);border-color:var(--acc);color:#fff}.btn.danger{color:var(--bad)}
+.btn[disabled]{opacity:.5}
+.row{display:flex;gap:8px;margin-top:10px}.row>*{flex:1}
+/* chat */
+.chat{display:flex;flex-direction:column;gap:6px;max-height:44vh;overflow-y:auto;padding:2px;scroll-behavior:smooth}
+.msg{max-width:86%;padding:8px 11px;border-radius:14px;background:var(--card2);font-size:15px;word-wrap:break-word;white-space:pre-wrap}
+.msg .who{display:block;font-size:11.5px;color:var(--dim);margin-bottom:2px}
+.msg.me{align-self:flex-end;background:#2a2040;border:1px solid #3d2e62}
+.empty{color:var(--dim);font-size:14px;text-align:center;padding:16px 0}
+/* composer */
+.seg{display:grid;grid-template-columns:repeat(4,1fr);background:#0b0c0e;border:1px solid var(--line);border-radius:12px;padding:3px;gap:3px;margin-bottom:10px}
+.seg button{all:unset;text-align:center;padding:8px 2px;border-radius:9px;font-size:13px;color:var(--dim);cursor:pointer}
+.seg button.on{background:var(--card2);color:var(--text);font-weight:600}
+textarea{min-height:88px;resize:vertical}
+.hint{font-size:12.5px;color:var(--dim);margin-top:6px}
+.check{display:flex;align-items:center;gap:8px;color:var(--dim);font-size:14px;margin-top:10px}
+.phrases{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.phrase{background:var(--card2);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13.5px;cursor:pointer;display:inline-flex;gap:8px;align-items:center}
+.phrase .x{color:var(--dim)}
+/* switches */
+.sw{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}
+.sw:first-of-type{border-top:0}.sw div small{display:block;color:var(--dim);font-size:12.5px}
+.toggle{position:relative;width:50px;height:30px;flex:none}
+.toggle input{opacity:0;width:0;height:0}
+.toggle span{position:absolute;inset:0;background:#33353b;border-radius:999px;transition:.2s}
+.toggle span:before{content:"";position:absolute;width:24px;height:24px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.toggle input:checked+span{background:var(--acc)}.toggle input:checked+span:before{transform:translateX(20px)}
+/* log & toast */
+.log{font-size:13px;color:var(--dim);max-height:160px;overflow-y:auto}
+.log div{padding:4px 0;border-top:1px solid var(--line)}.log div:first-child{border-top:0}
+.log .e{color:var(--bad)}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 18px);transform:translateX(-50%) translateY(120px);background:#25262b;border:1px solid var(--line);padding:10px 16px;border-radius:12px;font-size:14px;transition:.25s;max-width:90vw;z-index:9;opacity:0;pointer-events:none}
+.toast.show{transform:translateX(-50%) translateY(0);opacity:1}.toast.bad{border-color:#6b2a2a;color:#ffb3b3}
+#login .lock{font-size:40px;text-align:center;margin:8px 0}
+.tabs{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px;gap:4px;margin-bottom:12px}
+.tabs button{all:unset;text-align:center;padding:10px;border-radius:10px;color:var(--dim);font-weight:600;cursor:pointer}
+.tabs button.on{background:var(--card2);color:var(--text)}
+.rpchat{max-height:none;min-height:42vh;height:52vh}
+.msg.rp em{color:#c9b6ff}
+.typing{align-self:flex-start;color:var(--dim);font-size:14px;padding:6px 4px}
+.typing span{animation:pulse 1s infinite}.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
+.scenebar{font-size:13.5px;color:var(--dim);margin-bottom:8px}.scenebar b{color:var(--text);font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><div class="avatar" id="av">S</div><h1 id="title">Seris</h1></div>
+  <div class="chips" id="chips"></div>
+</header>
+
+<div class="card" id="login">
+  <div class="lock">🔒</div>
+  <label for="token">Control panel token</label>
+  <input id="token" type="password" autocomplete="current-password" placeholder="CONTROL_PANEL_TOKEN">
+  <div class="row"><button class="btn primary" onclick="saveToken()">Unlock</button></div>
+</div>
+
+<div id="panel" hidden>
+  <div class="tabs" id="tabs">
+    <button data-tab="control">🎛️ Control</button>
+    <button data-tab="rp">💬 Hangout</button>
+  </div>
+
+  <div id="view-rp" hidden>
+    <div class="card">
+      <h2>Setting <button onclick="setScene('')">Clear</button></h2>
+      <input type="text" id="scene" placeholder="where are you two / what are you doing? (optional)">
+      <div class="phrases" id="presets"></div>
+      <div class="row"><button class="btn" onclick="setScene($('scene').value)">Set the scene</button></div>
+    </div>
+    <div class="card">
+      <h2>Just you two</h2>
+      <div class="scenebar" id="scenebar"></div>
+      <div class="chat rpchat" id="rpchat"><div class="empty">Say hi. Whatever happens here, she remembers like it really happened.</div></div>
+      <textarea id="rptext" placeholder="talk to her… use *asterisks* for actions" style="margin-top:10px;min-height:70px"></textarea>
+      <div class="row">
+        <button class="btn primary" id="rpsend" onclick="rpSend()">Send</button>
+      </div>
+      <div class="row"><button class="btn" onclick="rpEnd()">End &amp; remember</button></div>
+      <div class="hint">"End &amp; remember" saves this into her memory now and starts a fresh session. She also saves memories on her own as you talk. Use ((double parentheses)) to step outside the moment.</div>
+    </div>
+  </div>
+
+  <div id="view-control">
+  <div class="card">
+    <h2>Where</h2>
+    <div class="grid2">
+      <div><label for="guild">Server</label><select id="guild" onchange="onGuild()"></select></div>
+      <div><label for="channel">Channel</label><select id="channel" onchange="onChannel()"></select></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Conversation <button onclick="loadHistory(true)">Refresh</button></h2>
+    <div class="chat" id="chat"><div class="empty">Pick a channel</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Talk as Seris</h2>
+    <div class="seg" id="modes">
+      <button data-mode="say">Post</button>
+      <button data-mode="speak">Voice</button>
+      <button data-mode="voicemsg">Voice msg</button>
+      <button data-mode="ask">Her words</button>
+    </div>
+    <textarea id="text" placeholder="type as Seris…"></textarea>
+    <div class="hint" id="modehint"></div>
+    <label class="check" id="alsowrap"><input type="checkbox" id="alsospeak" checked> Also say it out loud if she's in voice</label>
+    <div class="row"><button class="btn primary" id="send" onclick="send()">Send</button></div>
+    <div class="phrases" id="phrases"></div>
+  </div>
+
+  <div class="card">
+    <h2>Voice</h2>
+    <select id="voice" aria-label="Voice channel"></select>
+    <div class="row">
+      <button class="btn" onclick="act('join')">Join</button>
+      <button class="btn" onclick="act('leave')">Leave</button>
+      <button class="btn danger" onclick="act('stop')">Stop</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Switches</h2>
+    <div class="sw"><div>Husband mode<small>She treats you as her husband</small></div><label class="toggle"><input type="checkbox" id="t_husband" onchange="toggle('husband',this)"><span></span></label></div>
+    <div class="sw"><div>Wake word<small>In voice, only answer when you say "Seris"</small></div><label class="toggle"><input type="checkbox" id="t_wake" onchange="toggle('wake',this)"><span></span></label></div>
+    <div class="sw"><div>Spoken replies<small>Answer out loud in this server's voice chat</small></div><label class="toggle"><input type="checkbox" id="t_autospeak" onchange="toggle('autospeak',this)"><span></span></label></div>
+    <div class="sw"><div>Maintenance<small>Switch her off everywhere</small></div><label class="toggle"><input type="checkbox" id="t_maintenance" onchange="toggle('maintenance',this)"><span></span></label></div>
+    <label for="personality">Personality (this server)</label>
+    <select id="personality" onchange="setPersonality()"></select>
+  </div>
+
+  <div class="card">
+    <h2>Activity <button onclick="clearLog()">Clear</button></h2>
+    <div class="log" id="log"><div>Nothing yet</div></div>
+  </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const LS = {
+  get: (k, d) => { try { return JSON.parse(localStorage.getItem('seris_' + k)) ?? d } catch { return d } },
+  set: (k, v) => localStorage.setItem('seris_' + k, JSON.stringify(v)),
+};
+let state = null, mode = LS.get('mode', 'say'), busy = false, histTimer = null, lastHist = '';
+const HINTS = {
+  say: 'Posts your text as Seris in the channel.',
+  speak: 'She says your text out loud in her voice channel.',
+  voicemsg: 'Sends your text as a voice message in the channel.',
+  ask: 'Give her a topic. She writes and posts it in her own words.',
+};
+
+function tok() { return LS.get('token', '') }
+function saveToken() { LS.set('token', $('token').value.trim()); load() }
+
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'Authorization': 'Bearer ' + tok(), 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = await r.json().catch(() => ({ error: 'Bad response from the bot' }));
+  if (r.status === 401) { $('login').hidden = false; $('panel').hidden = true; throw new Error('Wrong token') }
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+
+function fillSelect(sel, items, saved) {
+  const cur = sel.value || saved;
+  sel.innerHTML = '';
+  for (const it of items) { const o = document.createElement('option'); o.value = it.id; o.textContent = it.name; sel.appendChild(o) }
+  if (cur && items.some(i => i.id === cur)) sel.value = cur;
+}
+const guild = () => state && (state.guilds.find(g => g.id === $('guild').value) || state.guilds[0]);
+
+function renderChips() {
+  const c = [];
+  const online = state.latency_ms !== null;
+  c.push(`<span class="chip ${online ? 'ok' : 'bad'}"><span class="dot"></span>${online ? 'Online · ' + state.latency_ms + ' ms' : 'Offline'}</span>`);
+  if (state.maintenance) c.push('<span class="chip warn">🔧 Maintenance</span>');
+  const g = guild();
+  if (g && g.connected_voice) c.push(`<span class="chip ${g.speaking ? 'live' : 'ok'}"><span class="dot"></span>${g.speaking ? 'Talking' : 'In voice'} · ${esc(g.connected_voice)}</span>`);
+  if (state.husband_mode) c.push('<span class="chip">💍 Husband mode</span>');
+  $('chips').innerHTML = c.join('');
+  $('title').textContent = state.name || 'Seris';
+  $('av').textContent = (state.name || 'S')[0].toUpperCase();
+}
+
+function renderGuild() {
+  const g = guild(); if (!g) return;
+  fillSelect($('channel'), g.text_channels.map(c => ({ id: c.id, name: '#' + c.name })), LS.get('channel_' + g.id));
+  fillSelect($('voice'), g.voice_channels.map(c => ({ id: c.id, name: '🔊 ' + c.name })), LS.get('voice_' + g.id));
+  fillSelect($('personality'), state.personalities, g.personality);
+  $('personality').value = g.personality;
+  $('t_autospeak').checked = g.autospeak;
+  LS.set('guild', g.id);
+  renderChips();
+}
+
+function renderSwitches() {
+  $('t_husband').checked = state.husband_mode;
+  $('t_wake').checked = state.wake_word;
+  $('t_maintenance').checked = state.maintenance;
+}
+
+async function load() {
+  try {
+    state = await api('/api/state');
+    $('login').hidden = true; $('panel').hidden = false;
+    fillSelect($('guild'), state.guilds.map(g => ({ id: g.id, name: g.name })), LS.get('guild'));
+    renderGuild(); renderSwitches(); loadHistory(true); if (tab === 'rp') rpLoad();
+  } catch (e) { toast(e.message, true) }
+}
+
+async function refreshState() {
+  if (document.hidden || $('panel').hidden) return;
+  try { state = await api('/api/state'); renderChips(); renderSwitches(); const g = guild(); if (g) $('t_autospeak').checked = g.autospeak } catch {}
+}
+
+function onGuild() { renderGuild(); loadHistory(true) }
+function onChannel() { const g = guild(); if (g) LS.set('channel_' + g.id, $('channel').value); loadHistory(true) }
+
+async function loadHistory(force) {
+  const ch = $('channel').value;
+  if (!ch) return;
+  try {
+    const { messages } = await api('/api/history?channel_id=' + ch);
+    const key = JSON.stringify(messages.map(m => [m.at, m.text]));
+    if (!force && key === lastHist) return;
+    lastHist = key;
+    const box = $('chat');
+    if (!messages.length) { box.innerHTML = '<div class="empty">No conversation with Seris here yet</div>'; return }
+    box.innerHTML = messages.map(m =>
+      `<div class="msg ${m.role === 'assistant' ? 'me' : ''}"><span class="who">${esc(m.name)}${m.voice ? ' · 🎙️' : ''} · ${time(m.at)}</span>${esc(m.text)}</div>`
+    ).join('');
+    box.scrollTop = box.scrollHeight;
+  } catch (e) { /* keep last view */ }
+}
+
+function setMode(m) {
+  mode = m; LS.set('mode', m);
+  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  $('modehint').textContent = HINTS[m];
+  $('alsowrap').style.display = m === 'say' ? 'flex' : 'none';
+  $('text').placeholder = m === 'ask' ? 'what should she talk about?' : 'type as Seris…';
+}
+document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+
+function body() {
+  return {
+    guild_id: $('guild').value, channel_id: $('channel').value, voice_channel_id: $('voice').value,
+    text: $('text').value, also_speak: $('alsospeak').checked,
+  };
+}
+
+async function send() {
+  const text = $('text').value.trim();
+  if (!text) { toast('Type something first', true); return }
+  await act(mode);
+}
+
+async function act(kind, extra) {
+  if (busy) return;
+  busy = true; $('send').disabled = true;
+  const b = Object.assign(body(), extra || {});
+  if (kind === 'join') { const g = guild(); if (g) LS.set('voice_' + g.id, $('voice').value) }
+  try {
+    const r = await api('/api/' + kind, b);
+    toast('✅ ' + r.message); log(r.message);
+    if (['say', 'speak', 'voicemsg', 'ask'].includes(kind)) { $('text').value = ''; setTimeout(() => loadHistory(false), 800) }
+    if (['join', 'leave', 'stop', 'personality', 'toggle'].includes(kind)) setTimeout(refreshState, 1200);
+  } catch (e) { toast(e.message, true); log(e.message, true) }
+  finally { busy = false; $('send').disabled = false }
+}
+
+async function toggle(name, el) {
+  const value = el.checked;
+  try { const r = await api('/api/toggle', { name, value, guild_id: $('guild').value }); toast('✅ ' + r.message); log(r.message); refreshState() }
+  catch (e) { el.checked = !value; toast(e.message, true); log(e.message, true) }
+}
+
+async function setPersonality() { await act('personality', { key: $('personality').value }) }
+
+/* quick phrases */
+function renderPhrases() {
+  const list = LS.get('phrases', ['hey', 'brb', 'gn everyone']);
+  $('phrases').innerHTML = list.map((p, i) =>
+    `<span class="phrase" data-i="${i}"><span class="t">${esc(p)}</span><span class="x" data-x="${i}">✕</span></span>`
+  ).join('') + '<span class="phrase" id="addphrase">＋ save text</span>';
+  $('phrases').querySelectorAll('.phrase[data-i]').forEach(el => el.onclick = e => {
+    const i = +el.dataset.i;
+    if (e.target.dataset.x !== undefined) { list.splice(i, 1); LS.set('phrases', list); renderPhrases(); return }
+    $('text').value = list[i]; $('text').focus();
+  });
+  $('addphrase').onclick = () => {
+    const t = $('text').value.trim();
+    if (!t) { toast('Type the phrase in the box first', true); return }
+    list.push(t); LS.set('phrases', list); renderPhrases(); toast('Saved');
+  };
+}
+
+/* helpers */
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])) }
+function time(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) }
+let toastTimer;
+function toast(m, bad) { const t = $('toast'); t.textContent = m; t.className = 'toast show' + (bad ? ' bad' : ''); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = 'toast', 2600) }
+function log(m, bad) {
+  const items = LS.get('log', []); items.unshift({ m, bad, at: Date.now() / 1000 }); LS.set('log', items.slice(0, 30)); renderLog();
+}
+function renderLog() {
+  const items = LS.get('log', []);
+  $('log').innerHTML = items.length ? items.map(i => `<div class="${i.bad ? 'e' : ''}">${time(i.at)} · ${esc(i.m)}</div>`).join('') : '<div>Nothing yet</div>';
+}
+function clearLog() { LS.set('log', []); renderLog() }
+
+$('text').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.matchMedia('(pointer:fine)').matches) { e.preventDefault(); send() }
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshState(); loadHistory(false) } });
+
+/* tabs */
+let tab = LS.get('tab', 'control');
+function setTab(t) {
+  tab = t; LS.set('tab', t);
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  $('view-control').hidden = t !== 'control'; $('view-rp').hidden = t !== 'rp';
+  if (t === 'rp' && !$('panel').hidden) rpLoad();
+}
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+
+/* hangout */
+let rpBusy = false, rpPresets = [];
+function fmtRp(text) { return esc(text).replace(/\*([^*\n]{1,300})\*/g, '<em>*$1*</em>') }
+function renderRp(messages, pending) {
+  const box = $('rpchat');
+  if (!messages.length && !pending) { box.innerHTML = '<div class="empty">Say hi. Whatever happens here, she remembers like it really happened.</div>'; return }
+  box.innerHTML = messages.map(m =>
+    `<div class="msg rp ${m.role === 'assistant' ? 'me' : ''}"><span class="who">${esc(m.name)} · ${time(m.at)}</span>${fmtRp(m.text)}</div>`
+  ).join('') + (pending ? '<div class="typing">typing<span>.</span><span>.</span><span>.</span></div>' : '');
+  box.scrollTop = box.scrollHeight;
+}
+let rpMessages = [];
+async function rpLoad() {
+  try {
+    const r = await api('/api/rp');
+    rpMessages = r.messages; rpPresets = r.presets;
+    $('scene').value = r.scenario || '';
+    $('scenebar').innerHTML = r.scenario ? 'Scene: <b>' + esc(r.scenario) + '</b>' : 'No setting, just hanging out';
+    $('presets').innerHTML = rpPresets.map(p => `<span class="phrase" data-p="${p.id}">${esc(p.name)}</span>`).join('');
+    $('presets').querySelectorAll('.phrase').forEach(el => el.onclick = () => {
+      const p = rpPresets.find(x => x.id === el.dataset.p); if (p) { $('scene').value = p.scenario; setScene(p.scenario) }
+    });
+    renderRp(rpMessages, rpBusy);
+  } catch (e) { toast(e.message, true) }
+}
+async function setScene(scenario) {
+  try { const r = await api('/api/rp/scene', { scenario }); toast('✅ ' + r.message); log('Hangout: ' + r.message); rpLoad() }
+  catch (e) { toast(e.message, true) }
+}
+async function rpSend() {
+  const text = $('rptext').value.trim();
+  if (!text || rpBusy) return;
+  rpBusy = true; $('rpsend').disabled = true; $('rptext').value = '';
+  rpMessages.push({ role: 'user', name: 'you', text, at: Date.now() / 1000 });
+  renderRp(rpMessages, true);
+  try { await api('/api/rp/send', { text }); }
+  catch (e) { toast(e.message, true); $('rptext').value = text }
+  finally { rpBusy = false; $('rpsend').disabled = false; rpLoad() }
+}
+async function rpEnd() {
+  if (!confirm('End this hangout and save it to her memory?')) return;
+  toast('Saving to her memory…');
+  try { const r = await api('/api/rp/end', {}); toast('✅ ' + r.message); log('Hangout ended: ' + r.message); rpLoad() }
+  catch (e) { toast(e.message, true) }
+}
+$('rptext').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.matchMedia('(pointer:fine)').matches) { e.preventDefault(); rpSend() }
+});
+
+setTab(tab);
+setMode(mode); renderPhrases(); renderLog();
+if (tok()) load();
+setInterval(refreshState, 10000);
+setInterval(() => { if (!document.hidden && !$('panel').hidden) loadHistory(false) }, 8000);
+</script>
+</body>
+</html>

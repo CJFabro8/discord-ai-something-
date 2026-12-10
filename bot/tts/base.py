@@ -37,6 +37,7 @@ class TTSProvider(abc.ABC):
 _CUSTOM_EMOJI = re.compile(r"<a?:(\w+):\d+>")
 _MENTION = re.compile(r"<[@#][!&]?\d+>")
 _URL = re.compile(r"https?://\S+")
+_RP_ACTION = re.compile(r"(?<![*\w])\*(?!\*)[^*\n]{2,300}\*(?!\*)")
 _CODE_BLOCK = re.compile(r"```.*?```", re.DOTALL)
 _MARKDOWN = re.compile(r"(\*\*|__|\*|_|~~|`|\|\||^#+\s*|^>\s?)", re.MULTILINE)
 _EMOJI = re.compile(
@@ -48,6 +49,7 @@ _SPACES = re.compile(r"[ \t]+")
 def clean_for_speech(text: str) -> str:
     """Strip Discord markup that sounds bad when read aloud."""
     text = _CODE_BLOCK.sub(" (code omitted) ", text)
+    text = _RP_ACTION.sub(" ", text)  # roleplay *actions* aren't read aloud
     text = _CUSTOM_EMOJI.sub("", text)
     text = _MENTION.sub("", text)
     text = _URL.sub("a link", text)

@@ -148,9 +148,13 @@ class ConversationService:
         record: bool = True,
         on_sentence=None,
         max_tokens: int | None = None,
+        scope: str | None = None,
+        location: str | None = None,
+        private_memories: bool | None = None,
     ) -> ReplyResult:
         is_dm = guild is None
-        scope = scope_for(channel_id, author.id, is_dm)
+        scope = scope or scope_for(channel_id, author.id, is_dm)
+        memories_private = is_dm if private_memories is None else private_memories
         display_name = getattr(author, "display_name", None) or author.name
         personality = await self.personality_for(guild.id if guild else None)
 
@@ -173,7 +177,7 @@ class ConversationService:
             memories = await self.store.retrieve(author.id, query, self.settings.memory_top_k, include_private=is_dm)
             husband = author.id in self.settings.husband_user_ids and await self.store.husband_mode(author.id)
             speaker = SpeakerContext(author.id, display_name, user_row, memories, husband_mode=husband)
-            location = "a private DM" if is_dm else f"the server '{guild.name}'"
+            location = location or ("a private DM" if is_dm else f"the server '{guild.name}'")
             server_context, gossip = "", False
             if self.observer is not None:
                 server_context, gossip = await self.observer.context_for(
@@ -239,7 +243,7 @@ class ConversationService:
                 await self.record_assistant(scope, guild, channel_id, personality.name, reply, voice_mode)
 
         if record and self.extractor.should_extract(user_row, text):
-            self.extractor.schedule(author.id, display_name, scope, personality.name, private=is_dm)
+            self.extractor.schedule(author.id, display_name, scope, personality.name, private=memories_private)
         return ReplyResult(text=reply, personality=personality, scope=scope)
 
     async def record_assistant(self, scope, guild, channel_id, name: str, reply: str, voice_mode: bool = False) -> None:

@@ -211,27 +211,142 @@ class ControlService:
         lines.append(f"Puppet target: {'#' + ch.name if ch else 'off'}")
         return "\n".join(lines) or "I'm not in any servers."
 
-    def state(self) -> dict:
+    async def state(self) -> dict:
         """Snapshot for the web panel."""
+        bot = self.bot
+        controller = next(iter(bot.settings.control_user_ids), None)
         guilds = []
-        for g in self.bot.guilds:
+        for g in bot.guilds:
             me = g.me
             text = [
                 {"id": str(c.id), "name": c.name}
                 for c in g.text_channels
                 if c.permissions_for(me).send_messages and c.permissions_for(me).view_channel
             ]
-            voice = [
-                {"id": str(c.id), "name": c.name}
-                for c in g.voice_channels
-                if c.permissions_for(me).connect
-            ]
-            vc = self.bot.voice.voice_client(g)
+            voice = [{"id": str(c.id), "name": c.name} for c in g.voice_channels if c.permissions_for(me).connect]
+            vc = bot.voice.voice_client(g)
+            gs = await bot.store.guild_settings(g.id)
+            personality = await bot.conversation.personality_for(g.id)
             guilds.append({
                 "id": str(g.id), "name": g.name, "text_channels": text, "voice_channels": voice,
                 "connected_voice": vc.channel.name if vc else None,
+                "speaking": bot.voice.is_busy(g.id) if vc else False,
+                "personality": personality.key, "autospeak": bool(gs.get("autospeak", 1)),
             })
-        return {"guilds": guilds, "maintenance": self.bot.maintenance}
+        latency = bot.latency
+        return {
+            "name": bot.user.name if bot.user else "Seris",
+            "latency_ms": round(latency * 1000) if latency == latency else None,  # NaN when not connected
+            "maintenance": bot.maintenance,
+            "husband_mode": bool(controller and await bot.store.husband_mode(controller)),
+            "wake_word": bool(controller and bot.listener.needs_name(controller)),
+            "personalities": [{"id": p.key, "name": p.name} for p in bot.personalities.all()],
+            "guilds": guilds,
+        }
+
+    async def history(self, channel_id: int, limit: int = 20) -> list[dict]:
+        rows = await self.bot.store.recent_history(f"c:{channel_id}", limit, 6000)
+        return [
+            {"role": h.role, "name": h.author_name, "text": h.content[:600], "voice": h.source == "voice", "at": h.created_at}
+            for h in rows
+        ]
+
+    async def toggle(self, name: str, value: bool, guild_id: int | None = None) -> str:
+        bot = self.bot
+        controller = next(iter(bot.settings.control_user_ids), None)
+        if name == "maintenance":
+            await bot.set_maintenance(value)
+            return f"Maintenance {'on' if value else 'off'}"
+        if name == "husband":
+            if controller is None or controller not in bot.settings.husband_user_ids:
+                raise ControlError("Husband mode isn't available for this account.")
+            await bot.store.set_flag(f"husband_mode:{controller}", "1" if value else None)
+            return f"Husband mode {'on' if value else 'off'}"
+        if name == "wake":
+            if controller is None:
+                raise ControlError("No controller configured.")
+            bot.listener.name_required_for[controller] = value
+            await bot.store.set_flag(f"listen_require_name:{controller}", "1" if value else "0")
+            return "Voice: only answers when you say her name" if value else "Voice: answers everything you say"
+        if name == "autospeak":
+            if guild_id is None:
+                raise ControlError("Pick a server.")
+            await bot.store.update_guild_settings(guild_id, autospeak=int(value))
+            return f"Spoken replies {'on' if value else 'off'} in this server"
+        raise ControlError("Unknown switch.")
+
+    # ------------------------------------------------------- private hangout
+    async def controller_user(self) -> discord.abc.User:
+        uid = next(iter(self.bot.settings.control_user_ids), None)
+        if uid is None:
+            raise ControlError("No controller user configured (CONTROL_USER_IDS).")
+        user = self.bot.get_user(uid)
+        if user is None:
+            try:
+                user = await self.bot.fetch_user(uid)
+            except discord.HTTPException as exc:
+                raise ControlError("Couldn't look up your Discord account.") from exc
+        return user
+
+    async def rp_state(self) -> dict:
+        from bot.roleplay import PRESETS, get_hangout, scope_for_user
+
+        user = await self.controller_user()
+        hangout = await get_hangout(self.bot.store, user.id)
+        rows = await self.bot.store.recent_history(scope_for_user(user.id), 40, 20000)
+        return {
+            "scenario": hangout.scenario if hangout else "",
+            "presets": PRESETS,
+            "messages": [
+                {"role": h.role, "name": h.author_name, "text": h.content, "at": h.created_at} for h in rows
+            ],
+        }
+
+    async def rp_set_scene(self, scenario: str) -> str:
+        from bot.roleplay import clear_hangout, set_hangout
+
+        user = await self.controller_user()
+        if not scenario.strip():
+            await clear_hangout(self.bot.store, user.id)
+            return "Setting cleared"
+        await set_hangout(self.bot.store, user.id, scenario)
+        return "Setting updated"
+
+    async def rp_send(self, text: str) -> str:
+        from bot.roleplay import Hangout, get_hangout, scope_for_user
+
+        if not text.strip():
+            raise ControlError("Say something first.")
+        user = await self.controller_user()
+        hangout = await get_hangout(self.bot.store, user.id) or Hangout(scenario="", started_at=0)
+        name = getattr(user, "display_name", None) or user.name
+        result = await self.bot.conversation.respond(
+            author=user, guild=None, channel_id=None, text=text.strip()[:4000],
+            scope=scope_for_user(user.id),
+            location=f"a private one-on-one hangout with {name} (outside the Discord servers)",
+            private_memories=False,  # remembered like it really happened, usable in Discord too
+            extra_instruction=hangout.prompt(name),
+        )
+        return result.text
+
+    async def rp_end(self) -> str:
+        """Save what happened into long-term memory now, then start a fresh session."""
+        from bot.roleplay import clear_hangout, scope_for_user
+
+        user = await self.controller_user()
+        scope = scope_for_user(user.id)
+        personality = await self.bot.conversation.personality_for(None)
+        name = getattr(user, "display_name", None) or user.name
+        saved = await self.bot.extractor.extract(user.id, name, scope, personality.name, private=False)
+        await self.bot.store.reset_scope(scope)
+        await clear_hangout(self.bot.store, user.id)
+        return f"Saved {saved} new memor{'y' if saved == 1 else 'ies'}. She'll remember this in Discord."
+
+    async def set_personality(self, guild_id: int, key: str) -> str:
+        if not self.bot.personalities.exists(key):
+            raise ControlError("No such personality.")
+        await self.bot.store.update_guild_settings(guild_id, personality=key)
+        return f"Personality set to {self.bot.personalities.get(key).name}"
 
 
 async def handle_dm_control(bot: "SerisBot", message: discord.Message) -> bool:
