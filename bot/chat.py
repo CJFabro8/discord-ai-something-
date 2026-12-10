@@ -112,6 +112,21 @@ class ConversationService:
             lock = self._scope_locks[scope] = asyncio.Lock()
         return lock
 
+    async def loyal_people(self, guild: discord.Guild | None) -> list[tuple[int, list[str]]]:
+        """Her creator/husband(s) with every name people might call them, so she recognises mentions."""
+        people = []
+        for uid in sorted(self.settings.husband_user_ids | self.settings.owner_ids):
+            names: list[str] = []
+            member = guild.get_member(uid) if guild is not None else None
+            for n in (getattr(member, "display_name", None), getattr(member, "global_name", None), getattr(member, "name", None)):
+                if n and n not in names:
+                    names.append(n)
+            row = await self.store.get_user(uid)
+            if row and row.get("display_name") and row["display_name"] not in names:
+                names.append(row["display_name"])
+            people.append((uid, names))
+        return people
+
     async def personality_for(self, guild_id: int | None) -> Personality:
         settings = await self.store.guild_settings(guild_id)
         return self.personalities.get(settings.get("personality"))
@@ -171,6 +186,7 @@ class ConversationService:
                 personality, speaker, history, location=location, voice_mode=voice_mode, bot_user_id=bot_user_id,
                 server_context=server_context, gossip_allowed=gossip,
                 reply_language=self.settings.reply_language,
+                loyal_to=await self.loyal_people(guild),
             )
             if not record:
                 messages.append({"role": "user", "content": f"[{display_name}]: {text}"})

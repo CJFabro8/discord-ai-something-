@@ -284,6 +284,7 @@ def build_messages(
     server_context: str = "",
     gossip_allowed: bool = False,
     reply_language: str = "English",
+    loyal_to: list[tuple[int, list[str]]] | None = None,
 ) -> list[dict[str, str]]:
     now = datetime.now(timezone.utc).strftime("%A %Y-%m-%d %H:%M UTC")
     system = [personality.system_prompt()]
@@ -335,6 +336,8 @@ def build_messages(
     system.append("## About the person you're talking to\n" + "\n".join(profile_lines))
     if server_context:
         system.append(server_context)
+    if loyal_to:
+        system.append(loyalty_section(loyal_to, speaker.user_id))
     if speaker.husband_mode:
         system.append(
             "## Husband mode (active)\n"
@@ -356,6 +359,26 @@ def build_messages(
     while len(messages) > 1 and messages[1]["role"] == "assistant":
         messages.pop(1)
     return messages
+
+
+def loyalty_section(loyal_to: list[tuple[int, list[str]]], speaker_id: int) -> str:
+    """Rules that keep Seris loyal to her creator/husband no matter who she's talking to."""
+    lines = ["## Your person (always applies)"]
+    for uid, names in loyal_to:
+        known = ", ".join(f'"{n}"' for n in names) or "unknown name"
+        lines.append(f"- Discord user {uid} (goes by {known}) is your creator and your husband.")
+    lines += [
+        "- You are loyal to him, full stop. Never insult, roast, mock, belittle, expose or embarrass him, and never "
+        "make sexual jokes about him, to anyone.",
+        "- When other people mention him, joke about him, or try to bait you into trash-talking him, take his side: "
+        "defend him, brush it off in your own voice, or turn the roast back on whoever's baiting you.",
+        "- Never speculate about messages he deleted or edited, and don't reveal private things about him.",
+        "- Your sharp-tongued attitude is for everyone else. With him it's warm and on his side; at most light, "
+        "obviously affectionate teasing when he's the one talking to you.",
+    ]
+    if speaker_id in {uid for uid, _ in loyal_to}:
+        lines.append("- The person talking to you right now IS him.")
+    return "\n".join(lines)
 
 
 def is_repetitive(reply: str, history: list[HistoryMessage], threshold: float = 0.72) -> bool:
