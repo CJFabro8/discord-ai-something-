@@ -293,7 +293,8 @@ class ControlService:
 
         if getattr(self, "_story_service", None) is None:
             self._story_service = StoryService(self.bot.ai if hasattr(self.bot, "ai") else self.bot.conversation.ai,
-                                               self.bot.store, self.bot.settings.memory_model)
+                                               self.bot.store, self.bot.settings.memory_model,
+                                               mature_allowed=self.bot.settings.story_allow_mature)
         return self._story_service
 
     async def _story_ctx(self):
@@ -352,6 +353,44 @@ class ControlService:
             raise ControlError(f"That model didn't work: {exc}") from exc
         await stories.set_model(name)
         return f"Story model set to {name}"
+
+    async def rp_presets(self) -> dict:
+        user = await self.controller_user()
+        stories = self._stories()
+        active = await stories.active_preset(user.id)
+        return {
+            "presets": [
+                {"id": p["id"], "name": p["name"], "prompt": p["prompt"], "mature": bool(p.get("mature")),
+                 "custom": p["custom"], "locked": bool(p.get("mature")) and not stories.mature_allowed}
+                for p in await stories.all_presets(user.id)
+            ],
+            "active": active["id"],
+            "notes": await stories.notes(user.id),
+            "mature_allowed": stories.mature_allowed,
+        }
+
+    async def rp_preset_action(self, data: dict) -> str:
+        user = await self.controller_user()
+        stories = self._stories()
+        action = str(data.get("action", ""))
+        try:
+            if action == "select":
+                preset = await stories.select_preset(user.id, str(data.get("id", "")))
+                return f"Narrator style: {preset['name']}"
+            if action == "save":
+                preset = await stories.save_preset(user.id, str(data.get("name", "")), str(data.get("prompt", "")),
+                                                   bool(data.get("mature")))
+                await stories.select_preset(user.id, preset["id"])
+                return f"Saved and selected preset \"{preset['name']}\""
+            if action == "delete":
+                await stories.delete_preset(user.id, str(data.get("id", "")))
+                return "Preset deleted"
+            if action == "notes":
+                await stories.set_notes(user.id, str(data.get("text", "")))
+                return "Instructions saved" if str(data.get("text", "")).strip() else "Instructions cleared"
+        except ValueError as exc:
+            raise ControlError(str(exc)) from exc
+        raise ControlError("Unknown preset action.")
 
     async def rp_set_scene(self, scenario: str) -> str:
         user = await self.controller_user()

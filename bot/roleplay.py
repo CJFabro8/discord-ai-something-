@@ -42,6 +42,38 @@ PRESETS = [
 
 MODEL_FLAG = "story_model"
 
+# Narrator style presets. "prompt" is added to the narrator's instructions.
+STYLE_PRESETS = [
+    {"id": "default", "name": "📖 Default narrator", "mature": False,
+     "prompt": "Balanced pacing, grounded descriptions, Seris true to her dry, teasing self."},
+    {"id": "slowburn", "name": "🕯️ Slow-burn romance", "mature": False,
+     "prompt": "Focus on tension, small gestures, lingering looks and what goes unsaid. Let closeness build slowly; "
+               "Seris hides how much she cares behind sarcasm and only lets it slip in moments."},
+    {"id": "cozy", "name": "☕ Cozy slice of life", "mature": False,
+     "prompt": "Low stakes and comfortable. Warm, sensory details (food, rain, blankets, music). Easy banter, quiet moments."},
+    {"id": "dark", "name": "🌑 Dark & gritty", "mature": False,
+     "prompt": "Moody, tense atmosphere with real danger and consequences. Sharp, cinematic prose. Seris stays cool under pressure."},
+    {"id": "comedy", "name": "😂 Chaotic comedy", "mature": False,
+     "prompt": "Lean into absurd situations, comic timing and Seris's deadpan roasting. Things go wrong in funny ways."},
+    {"id": "adventure", "name": "🗺️ Adventure", "mature": False,
+     "prompt": "Exploration, mysteries and obstacles. Give the player choices and hooks; describe new places vividly."},
+    {"id": "mature", "name": "🔞 Mature (18+)", "mature": True,
+     "prompt": "Intimate, mature storytelling is allowed. Follow the player's lead on how far a scene goes; build "
+               "chemistry and tension naturally and keep Seris in character throughout."},
+]
+
+
+def _presets_flag(user_id: int) -> str:
+    return f"story_presets:{user_id}"
+
+
+def _active_flag(user_id: int) -> str:
+    return f"story_preset:{user_id}"
+
+
+def _notes_flag(user_id: int) -> str:
+    return f"story_notes:{user_id}"
+
 
 def scope_for_user(user_id: int) -> str:
     return f"story:{user_id}"
@@ -64,7 +96,17 @@ def character_sheet(p: Personality) -> str:
     return "\n".join(parts)
 
 
-def narrator_system(p: Personality, player: str, scenario: str, married: bool) -> str:
+def content_rules(mature: bool) -> str:
+    if mature:
+        return ("- Mature mode (enabled by the owner for this private, adults-only story): explicit and intimate "
+                "content between the consenting adult characters is allowed when the story goes there.\n"
+                "- Every character is an adult (18+). Never depict, imply or sexualize minors, and nothing non-consensual.\n"
+                "- If the player sets a limit in ((...)), respect it.")
+    return "- Keep it non-explicit: no sexual content. Fade to black or steer the scene if needed."
+
+
+def narrator_system(p: Personality, player: str, scenario: str, married: bool,
+                    style: str = "", notes: str = "", mature: bool = False) -> str:
     relation = (f"{p.name} and {player} are married; she's openly affectionate with him in her own dry way."
                 if married else f"{p.name} knows {player} well and is loyal to him; they're close, not a couple.")
     return "\n\n".join([
@@ -83,14 +125,18 @@ def narrator_system(p: Personality, player: str, scenario: str, married: bool) -
             "- 1-3 short paragraphs per reply. Plain prose: no headings, lists, asterisks or meta commentary.",
             f"- {player}'s messages may describe actions in *asterisks*. Text in ((double parentheses)) is an "
             "out-of-character note to you, the Narrator: follow it, and if it needs an answer, reply briefly in ((...)).",
-            "- Keep it non-explicit: no sexual content. Fade to black or steer the scene if needed.",
+            content_rules(mature),
         ]),
-    ])
+    ] + ([f"## Style\n{style.strip()}"] if style.strip() else [])
+      + ([f"## Player's instructions (follow these)\n{notes.strip()}"] if notes.strip() else []))
 
 
 def build_messages(p: Personality, player: str, scenario: str, married: bool,
-                   history: list[HistoryMessage], extra: str | None = None) -> list[dict[str, str]]:
-    messages: list[dict[str, str]] = [{"role": "system", "content": narrator_system(p, player, scenario, married)}]
+                   history: list[HistoryMessage], extra: str | None = None,
+                   style: str = "", notes: str = "", mature: bool = False) -> list[dict[str, str]]:
+    messages: list[dict[str, str]] = [
+        {"role": "system", "content": narrator_system(p, player, scenario, married, style, notes, mature)}
+    ]
     for h in history:
         if h.role == "assistant":
             messages.append({"role": "assistant", "content": h.content})
@@ -121,10 +167,69 @@ class SavedStory:
 
 
 class StoryService:
-    def __init__(self, ai: LiteRouterClient, store: MemoryStore, memory_model: str | None = None) -> None:
+    def __init__(self, ai: LiteRouterClient, store: MemoryStore, memory_model: str | None = None,
+                 mature_allowed: bool = False) -> None:
         self.ai = ai
         self.store = store
         self.memory_model = memory_model
+        self.mature_allowed = mature_allowed
+
+    # ---------------------------------------------------------- presets
+    async def custom_presets(self, user_id: int) -> list[dict]:
+        raw = await self.store.get_flag(_presets_flag(user_id))
+        try:
+            items = json.loads(raw) if raw else []
+        except ValueError:
+            items = []
+        return [i for i in items if isinstance(i, dict) and i.get("id") and i.get("name")]
+
+    async def all_presets(self, user_id: int) -> list[dict]:
+        return [dict(p, custom=False) for p in STYLE_PRESETS] + [dict(p, custom=True) for p in await self.custom_presets(user_id)]
+
+    async def active_preset(self, user_id: int) -> dict:
+        wanted = await self.store.get_flag(_active_flag(user_id)) or "default"
+        presets = await self.all_presets(user_id)
+        return next((p for p in presets if p["id"] == wanted), presets[0])
+
+    async def select_preset(self, user_id: int, preset_id: str) -> dict:
+        preset = next((p for p in await self.all_presets(user_id) if p["id"] == preset_id), None)
+        if preset is None:
+            raise ValueError("No such preset.")
+        if preset.get("mature") and not self.mature_allowed:
+            raise ValueError("Mature presets are off. The bot owner can enable them with STORY_ALLOW_MATURE=true.")
+        await self.store.set_flag(_active_flag(user_id), preset_id)
+        return preset
+
+    async def save_preset(self, user_id: int, name: str, prompt: str, mature: bool = False) -> dict:
+        name, prompt = name.strip()[:40], prompt.strip()[:2000]
+        if not name or not prompt:
+            raise ValueError("A preset needs a name and some instructions.")
+        if mature and not self.mature_allowed:
+            raise ValueError("Mature presets are off. The bot owner can enable them with STORY_ALLOW_MATURE=true.")
+        items = await self.custom_presets(user_id)
+        if len(items) >= 30:
+            raise ValueError("That's a lot of presets. Delete some first.")
+        preset = {"id": f"c{int(time.time() * 1000)}", "name": name, "prompt": prompt, "mature": bool(mature)}
+        items.append(preset)
+        await self.store.set_flag(_presets_flag(user_id), json.dumps(items))
+        return preset
+
+    async def delete_preset(self, user_id: int, preset_id: str) -> None:
+        items = [i for i in await self.custom_presets(user_id) if i["id"] != preset_id]
+        await self.store.set_flag(_presets_flag(user_id), json.dumps(items))
+        if await self.store.get_flag(_active_flag(user_id)) == preset_id:
+            await self.store.set_flag(_active_flag(user_id), None)
+
+    async def notes(self, user_id: int) -> str:
+        return await self.store.get_flag(_notes_flag(user_id)) or ""
+
+    async def set_notes(self, user_id: int, text: str) -> None:
+        await self.store.set_flag(_notes_flag(user_id), text.strip()[:3000] or None)
+
+    async def _style(self, user_id: int) -> tuple[str, str, bool]:
+        preset = await self.active_preset(user_id)
+        mature = bool(preset.get("mature")) and self.mature_allowed
+        return (preset.get("prompt", "") if (mature or not preset.get("mature")) else ""), await self.notes(user_id), mature
 
     # ------------------------------------------------------------ model
     async def model(self) -> str | None:
@@ -151,7 +256,10 @@ class StoryService:
     # ---------------------------------------------------------- playing
     async def _narrate(self, p: Personality, user_id: int, player: str, married: bool, extra: str | None = None) -> str:
         history = await self.history(user_id, 40)
-        messages = build_messages(p, player, await self.scenario(user_id), married, history, extra)
+        style, notes, mature = await self._style(user_id)
+        if mature:
+            await self.store.set_flag(f"story_was_mature:{user_id}", "1")
+        messages = build_messages(p, player, await self.scenario(user_id), married, history, extra, style, notes, mature)
         text = await self.ai.chat(messages, model=await self.model(), max_tokens=500)
         await self.store.add_message(scope=scope_for_user(user_id), guild_id=None, channel_id=None, user_id=None,
                                      role="assistant", author_name=NARRATOR, content=text)
@@ -192,6 +300,7 @@ class StoryService:
     # --------------------------------------------------------- finishing
     async def discard(self, user_id: int) -> None:
         await self.store.db.execute("DELETE FROM messages WHERE scope=?", (scope_for_user(user_id),))
+        await self.store.set_flag(f"story_was_mature:{user_id}", None)
         await self.set_scenario(user_id, "")
 
     async def end_and_save(self, p: Personality, user_id: int, player: str) -> SavedStory:
@@ -199,8 +308,13 @@ class StoryService:
         if not any(h.role == "user" for h in history):
             raise ValueError("There's no story to save yet.")
         transcript = "\n\n".join(f"{player}: {h.content}" if h.role == "user" else h.content for h in history)
+        _, _, mature_now = await self._style(user_id)
+        mature = mature_now or await self.store.get_flag(f"story_was_mature:{user_id}") == "1"
+        prompt = _SUMMARY_PROMPT.format(player=player, name=p.name, transcript=transcript[-24000:])
+        if mature:
+            prompt += "\n\nKeep the title and summary non-explicit (no sexual details); describe intimate parts vaguely."
         raw = await self.ai.chat(
-            [{"role": "user", "content": _SUMMARY_PROMPT.format(player=player, name=p.name, transcript=transcript[-24000:])}],
+            [{"role": "user", "content": prompt}],
             model=await self.model() or self.memory_model, temperature=0.3, max_tokens=300, json_mode=True,
         )
         data = parse_json_object(raw)
@@ -208,7 +322,8 @@ class StoryService:
         summary = str(data.get("summary") or "").strip()[:420] or f"{player} and {p.name} played out a story together."
         scenario = await self.scenario(user_id)
         memory_id, _ = await self.store.add_memory(
-            user_id, "event", f"Story with {p.name}, \"{title}\": {summary}", importance=4, private=False
+            # Mature stories are remembered privately (never brought up in servers).
+            user_id, "event", f"Story with {p.name}, \"{title}\": {summary}", importance=4, private=mature
         )
         now = time.time()
         story_id = await self.store.db.execute(
