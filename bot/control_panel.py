@@ -105,6 +105,10 @@ def create_app(bot: "SerisBot", token: str) -> web.Application:
                 return web.json_response({"ok": True, "reply": await control.rp_retry()})
             if kind == "continue":
                 return web.json_response({"ok": True, "reply": await control.rp_continue()})
+            if kind == "discard":
+                return web.json_response({"ok": True, "message": await control.rp_discard()})
+            if kind == "delete":
+                return web.json_response({"ok": True, "message": await control.rp_delete_saved(int(data.get("id", 0)))})
         except (ControlError, AIError) as exc:
             return web.json_response({"error": str(exc)}, status=400)
         except Exception as exc:

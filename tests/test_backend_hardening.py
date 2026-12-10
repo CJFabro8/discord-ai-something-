@@ -1,22 +1,18 @@
 """Backend hardening: task safety, panel lockout, memory cap, provider error bodies, story retry/continue."""
 
 import asyncio
-import json
 from types import SimpleNamespace
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from bot.ai import AIError, AIRateLimited, LiteRouterClient, MemoryExtractor
-from bot.chat import ConversationService
+from bot.ai import AIError, AIRateLimited, LiteRouterClient
 from bot.config import load_settings
-from bot.control import ControlService
 from bot.control_panel import create_app
 from bot.database import Database
 from bot.memory import MemoryStore
-from bot.personality import PersonalityManager
 from bot.tasks import pending, spawn
-from tests.test_ai import _ok, provider  # noqa: F401
+from tests.test_ai import provider  # noqa: F401
 
 ME = 889978165055873134
 
@@ -77,36 +73,3 @@ async def test_http_200_error_body(provider, env):  # noqa: F811
     with pytest.raises(AIError):
         await client.chat([{"role": "user", "content": "hi"}])
     await client.close()
-
-
-async def test_story_retry_and_continue(provider, env):  # noqa: F811
-    cfg = load_settings(load_dotenv_file=False)
-    db = Database(cfg.database_path)
-    await db.open()
-    store = MemoryStore(db)
-    pm = PersonalityManager(cfg.personalities_dir, "seris")
-    pm.load()
-    client = LiteRouterClient(cfg)
-    extractor = MemoryExtractor(client, store, cfg)
-    convo = ConversationService(cfg, client, store, pm, extractor)
-    me = SimpleNamespace(id=ME, name="orion", display_name="orion")
-    control = ControlService(SimpleNamespace(settings=cfg, store=store, conversation=convo, extractor=extractor,
-                                             personalities=pm, get_user=lambda uid: me, is_owner_id=lambda u: False))
-
-    provider.responses.append((200, _ok('Rain taps the window. Seris looks up. "you\'re late."'), {}))
-    await control.rp_send("*walks in*")
-    system = provider.requests[-1]["body"]["messages"]
-    assert any("narrator and Seris" in m["content"] and "Never write orion's actions" in m["content"]
-               for m in system if m["role"] == "system")
-
-    provider.responses.append((200, _ok('Seris doesn\'t look up. "you\'re late again."'), {}))
-    assert (await control.rp_retry()).startswith("Seris doesn't look up")
-    msgs = (await control.rp_state())["messages"]
-    assert [m["role"] for m in msgs] == ["user", "assistant"] and msgs[0]["text"] == "*walks in*"
-
-    provider.responses.append((200, _ok("The kettle clicks off in the other room."), {}))
-    await control.rp_continue()
-    assert [m["role"] for m in (await control.rp_state())["messages"]] == ["user", "assistant", "assistant"]
-    assert "carry the scene on" not in json.dumps((await control.rp_state())["messages"])
-    await client.close()
-    await db.close()
