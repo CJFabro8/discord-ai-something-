@@ -194,7 +194,7 @@ async def make_voice_clip(ffmpeg: str, audio_path: Path) -> VoiceClip:
     )
     pcm = await _run_ffmpeg(ffmpeg, "-i", str(audio_path), "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1")
     duration = round(len(pcm) / 2 / 8000, 2)
-    waveform = compute_waveform(pcm)
+    waveform = await asyncio.to_thread(compute_waveform, pcm)  # CPU work off the event loop
     return VoiceClip(ogg=ogg, duration=max(duration, 0.1), waveform_b64=base64.b64encode(waveform).decode())
 
 

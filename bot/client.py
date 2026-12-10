@@ -82,7 +82,7 @@ class SerisBot(commands.Bot):
         self.settings = settings
         self.db = db
         self.personalities = personalities
-        self.store = MemoryStore(db, settings.history_retention_per_channel)
+        self.store = MemoryStore(db, settings.history_retention_per_channel, settings.memory_max_per_user)
         self.ai = LiteRouterClient(settings)
         self.extractor = MemoryExtractor(self.ai, self.store, settings)
         self.observer = Observer(settings, ObserverStore(db), self.ai, self.store.get_flag)

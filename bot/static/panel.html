@@ -18,7 +18,12 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-
 body{padding:calc(env(safe-area-inset-top) + 8px) 14px calc(env(safe-area-inset-bottom) + 28px);max-width:640px;margin:0 auto}
 header{position:sticky;top:0;z-index:5;background:linear-gradient(var(--bg) 75%,transparent);padding:8px 0 12px;margin:0 -2px}
 .brand{display:flex;align-items:center;gap:10px}
-.avatar{width:38px;height:38px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#c9b6ff,#6b45d8);display:grid;place-items:center;font-weight:700}
+.avatar{width:40px;height:40px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#c9b6ff,#6b45d8) center/cover;display:grid;place-items:center;font-weight:700;box-shadow:0 0 0 2px #2a2040}
+.about{display:flex;gap:12px;align-items:flex-start}
+.about img{width:84px;height:84px;border-radius:14px;object-fit:cover;flex:none;box-shadow:0 0 0 1px var(--line)}
+.about p{margin:0 0 8px;font-size:14px;color:#cfcfd4}
+details summary{cursor:pointer;color:var(--acc);font-size:13px;margin-top:4px;list-style:none}
+details summary::-webkit-details-marker{display:none}
 .brand h1{font-size:20px;margin:0;flex:1}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .chip{font-size:12.5px;padding:4px 10px;border-radius:999px;background:var(--card2);border:1px solid var(--line);color:var(--dim);display:inline-flex;align-items:center;gap:6px}
@@ -73,6 +78,10 @@ textarea{min-height:88px;resize:vertical}
 .tabs button.on{background:var(--card2);color:var(--text)}
 .rpchat{max-height:none;min-height:42vh;height:52vh}
 .msg.rp em{color:#c9b6ff}
+.msg.rp.me{max-width:100%;background:#1d1a26;border-color:#2e2742;color:#cfcbe0;line-height:1.55}
+.msg.rp .dlg{color:#fff;font-weight:500}
+.msg.rp .dlg::before,.msg.rp .dlg::after{content:none}
+.rptools{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
 .typing{align-self:flex-start;color:var(--dim);font-size:14px;padding:6px 4px}
 .typing span{animation:pulse 1s infinite}.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
 .scenebar{font-size:13.5px;color:var(--dim);margin-bottom:8px}.scenebar b{color:var(--text);font-weight:600}
@@ -80,7 +89,7 @@ textarea{min-height:88px;resize:vertical}
 </head>
 <body>
 <header>
-  <div class="brand"><div class="avatar" id="av">S</div><h1 id="title">Seris</h1></div>
+  <div class="brand"><div class="avatar" id="av" style="background-image:url('/avatar.webp')"></div><h1 id="title">Seris</h1></div>
   <div class="chips" id="chips"></div>
 </header>
 
@@ -99,6 +108,16 @@ textarea{min-height:88px;resize:vertical}
 
   <div id="view-rp" hidden>
     <div class="card">
+      <h2>About her</h2>
+      <div class="about">
+        <img src="/avatar.webp" alt="Seris">
+        <div>
+          <p id="aboutLook">…</p>
+          <details><summary>Her space ▾</summary><p id="aboutSpace" style="margin-top:6px"></p></details>
+        </div>
+      </div>
+    </div>
+    <div class="card">
       <h2>Setting <button onclick="setScene('')">Clear</button></h2>
       <input type="text" id="scene" placeholder="where are you two / what are you doing? (optional)">
       <div class="phrases" id="presets"></div>
@@ -108,12 +127,16 @@ textarea{min-height:88px;resize:vertical}
       <h2>Just you two</h2>
       <div class="scenebar" id="scenebar"></div>
       <div class="chat rpchat" id="rpchat"><div class="empty">Say hi. Whatever happens here, she remembers like it really happened.</div></div>
-      <textarea id="rptext" placeholder="talk to her… use *asterisks* for actions" style="margin-top:10px;min-height:70px"></textarea>
+      <textarea id="rptext" placeholder="what do you say or do? *asterisks* for actions" style="margin-top:10px;min-height:70px"></textarea>
       <div class="row">
         <button class="btn primary" id="rpsend" onclick="rpSend()">Send</button>
       </div>
+      <div class="rptools">
+        <button class="btn" onclick="rpTool('continue')">▶ Continue</button>
+        <button class="btn" onclick="rpTool('retry')">↻ Retry last</button>
+      </div>
       <div class="row"><button class="btn" onclick="rpEnd()">End &amp; remember</button></div>
-      <div class="hint">"End &amp; remember" saves this into her memory now and starts a fresh session. She also saves memories on her own as you talk. Use ((double parentheses)) to step outside the moment.</div>
+      <div class="hint">Written like a story: she narrates the scene and plays herself, and never acts for you. ▶ Continue lets the scene move on, ↻ Retry rerolls her last reply. "End &amp; remember" saves it into her memory now and starts fresh. Use ((double parentheses)) to talk outside the story.</div>
     </div>
   </div>
 
@@ -222,7 +245,7 @@ function renderChips() {
   if (state.husband_mode) c.push('<span class="chip">💍 Husband mode</span>');
   $('chips').innerHTML = c.join('');
   $('title').textContent = state.name || 'Seris';
-  $('av').textContent = (state.name || 'S')[0].toUpperCase();
+
 }
 
 function renderGuild() {
@@ -369,7 +392,11 @@ document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => setTab(
 
 /* hangout */
 let rpBusy = false, rpPresets = [];
-function fmtRp(text) { return esc(text).replace(/\*([^*\n]{1,300})\*/g, '<em>*$1*</em>') }
+function fmtRp(text) {
+  return esc(text)
+    .replace(/\*([^*\n]{1,300})\*/g, '<em>$1</em>')
+    .replace(/(&quot;|“)([^"“”<]{1,600}?)(&quot;|”)/g, '<span class="dlg">“$2”</span>');
+}
 function renderRp(messages, pending) {
   const box = $('rpchat');
   if (!messages.length && !pending) { box.innerHTML = '<div class="empty">Say hi. Whatever happens here, she remembers like it really happened.</div>'; return }
@@ -383,6 +410,7 @@ async function rpLoad() {
   try {
     const r = await api('/api/rp');
     rpMessages = r.messages; rpPresets = r.presets;
+    if (r.about) { $('aboutLook').textContent = r.about.appearance || 'No appearance set.'; $('aboutSpace').textContent = r.about.surroundings || '' }
     $('scene').value = r.scenario || '';
     $('scenebar').innerHTML = r.scenario ? 'Scene: <b>' + esc(r.scenario) + '</b>' : 'No setting, just hanging out';
     $('presets').innerHTML = rpPresets.map(p => `<span class="phrase" data-p="${p.id}">${esc(p.name)}</span>`).join('');
@@ -404,6 +432,15 @@ async function rpSend() {
   renderRp(rpMessages, true);
   try { await api('/api/rp/send', { text }); }
   catch (e) { toast(e.message, true); $('rptext').value = text }
+  finally { rpBusy = false; $('rpsend').disabled = false; rpLoad() }
+}
+async function rpTool(kind) {
+  if (rpBusy) return;
+  rpBusy = true; $('rpsend').disabled = true;
+  if (kind === 'retry') { const i = rpMessages.map(m => m.role).lastIndexOf('assistant'); if (i >= 0) rpMessages = rpMessages.slice(0, i) }
+  renderRp(rpMessages, true);
+  try { await api('/api/rp/' + kind, {}) }
+  catch (e) { toast(e.message, true) }
   finally { rpBusy = false; $('rpsend').disabled = false; rpLoad() }
 }
 async function rpEnd() {

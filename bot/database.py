@@ -274,6 +274,12 @@ class Database:
         conn.execute("PRAGMA temp_store=FILE")
         self._conn = conn
         self._migrate_sync()
+        result = conn.execute("PRAGMA quick_check").fetchone()
+        if not result or result[0] != "ok":
+            log.error(
+                "DATABASE INTEGRITY PROBLEM: %s. The bot will keep running, but restore a backup soon "
+                "(see README -> Back up and restore).", result[0] if result else "no result"
+            )
 
     def _migrate_sync(self) -> None:
         conn = self._require()

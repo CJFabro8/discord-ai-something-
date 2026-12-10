@@ -26,6 +26,7 @@ from bot.database import Database, StorageError, apply_pending_restore, check_st
 from bot.logging_setup import setup_logging
 from bot.personality import PersonalityError, PersonalityManager
 from bot.voice import find_ffmpeg
+from bot.tasks import spawn
 
 log = logging.getLogger("seris")
 
@@ -76,7 +77,7 @@ async def _run_once(settings: Settings) -> None:
     def _request_stop(signame: str) -> None:
         log.info("Received %s; shutting down gracefully", signame)
         stop_requested.set()
-        asyncio.ensure_future(bot.close())
+        spawn(bot.close(), name="shutdown")
 
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:

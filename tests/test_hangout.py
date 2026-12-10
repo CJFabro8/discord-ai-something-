@@ -26,7 +26,7 @@ async def test_hangout_flow(provider, env):  # noqa: F811
     extractor = MemoryExtractor(client, store, cfg)
     convo = ConversationService(cfg, client, store, pm, extractor)
     me = SimpleNamespace(id=ME, name="orion", display_name="orion", global_name="orion")
-    bot = SimpleNamespace(settings=cfg, store=store, conversation=convo, extractor=extractor,
+    bot = SimpleNamespace(settings=cfg, store=store, conversation=convo, extractor=extractor, personalities=pm,
                           get_user=lambda uid: me, is_owner_id=lambda u: False)
     control = ControlService(bot)
 
@@ -37,9 +37,11 @@ async def test_hangout_flow(provider, env):  # noqa: F811
     system = provider.requests[-1]["body"]["messages"]
     assert any("Private time together (this is real)" in m["content"] and "Late-night drive" in m["content"]
                for m in system if m["role"] == "system")
+    assert "## How you look" in system[0]["content"] and "silver-white hair" in system[0]["content"]
 
     state = await control.rp_state()
     assert state["scenario"] == "Late-night drive, music on" and len(state["messages"]) == 2
+    assert "cross dangle earring" in state["about"]["appearance"]
 
     extraction = {"memories": [{"kind": "event", "content": "orion and Seris went on a late-night drive together.", "importance": 4}],
                   "relationship": None}

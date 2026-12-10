@@ -106,9 +106,10 @@ class HistoryMessage:
 
 
 class MemoryStore:
-    def __init__(self, db: Database, retention_per_scope: int = 1000) -> None:
+    def __init__(self, db: Database, retention_per_scope: int = 1000, max_memories_per_user: int = 400) -> None:
         self.db = db
         self.retention = retention_per_scope
+        self.max_memories = max_memories_per_user
         self._inserts_since_prune: dict[str, int] = {}
 
     # ------------------------------------------------------------------ users
@@ -206,6 +207,27 @@ class MemoryStore:
         )
         return [r["content"] for r in reversed(rows)]
 
+    async def pop_last_turn(self, scope: str) -> str | None:
+        """Delete the latest reply(s) and the user message before them; return that user message (for retry)."""
+
+        def _do(c: sqlite3.Connection) -> str | None:
+            marker = c.execute("SELECT COALESCE((SELECT reset_after_id FROM scope_state WHERE scope=?), 0)", (scope,)).fetchone()[0]
+            rows = c.execute(
+                "SELECT id, role, content FROM messages WHERE scope=? AND id>? ORDER BY id DESC LIMIT 20", (scope, marker)
+            ).fetchall()
+            to_delete, user_text = [], None
+            for row in rows:
+                to_delete.append(row["id"])
+                if row["role"] == "user":
+                    user_text = row["content"]
+                    break
+            if user_text is None:
+                return None
+            c.executemany("DELETE FROM messages WHERE id=?", [(i,) for i in to_delete])
+            return user_text
+
+        return await self.db.run(_do)
+
     async def reset_scope(self, scope: str) -> None:
         now = time.time()
 
@@ -266,7 +288,17 @@ class MemoryStore:
                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (user_id, kind, content, importance, int(private), now, now),
             )
-            return cur.lastrowid, True
+            new_id = cur.lastrowid
+            # Keep each profile bounded: drop the least important, least recently used memories first.
+            if self.max_memories > 0:
+                c.execute(
+                    """DELETE FROM memories WHERE id IN (
+                         SELECT id FROM memories WHERE user_id=? AND id != ?
+                         ORDER BY importance ASC, COALESCE(last_accessed, updated_at) ASC
+                         LIMIT MAX(0, (SELECT COUNT(*) FROM memories WHERE user_id=?) - ?))""",
+                    (user_id, new_id, user_id, self.max_memories),
+                )
+            return new_id, True
 
         return await self.db.run(_do)
 

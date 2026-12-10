@@ -294,7 +294,13 @@ class ControlService:
         user = await self.controller_user()
         hangout = await get_hangout(self.bot.store, user.id)
         rows = await self.bot.store.recent_history(scope_for_user(user.id), 40, 20000)
+        personality = self.bot.personalities.get(None) if hasattr(self.bot, "personalities") else None
         return {
+            "about": {
+                "name": personality.name if personality else "Seris",
+                "appearance": " ".join(personality.appearance.split()) if personality else "",
+                "surroundings": " ".join(personality.surroundings.split()) if personality else "",
+            },
             "scenario": hangout.scenario if hangout else "",
             "presets": PRESETS,
             "messages": [
@@ -327,6 +333,34 @@ class ControlService:
             private_memories=False,  # remembered like it really happened, usable in Discord too
             extra_instruction=hangout.prompt(name),
         )
+        return result.text
+
+    async def rp_retry(self) -> str:
+        """Throw away her last reply and generate a new one for the same message."""
+        from bot.roleplay import scope_for_user
+
+        user = await self.controller_user()
+        text = await self.bot.store.pop_last_turn(scope_for_user(user.id))
+        if text is None:
+            raise ControlError("Nothing to retry yet.")
+        return await self.rp_send(text)
+
+    async def rp_continue(self) -> str:
+        """Let the story move on without him saying anything."""
+        from bot.roleplay import Hangout, get_hangout, scope_for_user
+
+        user = await self.controller_user()
+        scope = scope_for_user(user.id)
+        hangout = await get_hangout(self.bot.store, user.id) or Hangout(scenario="", started_at=0)
+        name = getattr(user, "display_name", None) or user.name
+        result = await self.bot.conversation.respond(
+            author=user, guild=None, channel_id=None, text="(no new message; carry the scene on)", record=False,
+            scope=scope, location=f"a private one-on-one hangout with {name} (outside the Discord servers)",
+            private_memories=False,
+            extra_instruction=hangout.prompt(name) + "\n\n" + hangout.continue_instruction(name),
+        )
+        personality = await self.bot.conversation.personality_for(None)
+        await self.bot.conversation.record_assistant(scope, None, None, personality.name, result.text)
         return result.text
 
     async def rp_end(self) -> str:

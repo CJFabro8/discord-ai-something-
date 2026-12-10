@@ -32,6 +32,8 @@ class Personality:
     boundaries: list[str] = field(default_factory=list)
     example_lines: list[str] = field(default_factory=list)
     greeting: str = ""
+    appearance: str = ""          # what she looks like (kept consistent in roleplay/hangouts)
+    surroundings: str = ""        # her usual space / vibe
     voice_id: str | None = None   # optional ElevenLabs voice override
     temperature: float | None = None
 
@@ -50,6 +52,14 @@ class Personality:
             parts.append(f"## Response style\n{self.response_style.strip()}")
         if self.relationship_context:
             parts.append(f"## Your relationship with the people you talk to\n{self.relationship_context.strip()}")
+        if self.appearance:
+            parts.append(
+                "## How you look\n" + self.appearance.strip()
+                + "\nStay consistent with this whenever your appearance comes up or you describe what you're doing. "
+                "Don't recite it unprompted."
+            )
+        if self.surroundings:
+            parts.append("## Your space\n" + self.surroundings.strip())
         if self.example_lines:
             parts.append(
                 "## Example lines (for tone only — never repeat them verbatim)\n"
@@ -105,6 +115,8 @@ def load_personality_file(path: Path) -> Personality:
         relationship_context=str(data.get("relationship_context", "")),
         boundaries=_as_list(data.get("boundaries"), "boundaries", path),
         example_lines=_as_list(data.get("example_lines"), "example_lines", path),
+        appearance=str(data.get("appearance", "")),
+        surroundings=str(data.get("surroundings", "")),
         greeting=str(data.get("greeting", "")),
         voice_id=voice_id.strip() if isinstance(voice_id, str) and voice_id.strip() else None,
         temperature=float(temperature) if temperature is not None else None,

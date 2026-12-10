@@ -39,14 +39,30 @@ class Hangout:
 
     def prompt(self, name: str) -> str:
         return "\n".join([
-            "## Private time together (this is real)",
+            "## Private time together (this is real), written like a story",
             f"You and {name} are spending time together one-on-one, away from the servers.",
-            f"Where you are / what you're doing: {self.scenario}" if self.scenario else "No particular setting; just hanging out.",
-            "- Treat everything here as really happening: these are real shared moments you'll remember later.",
-            "- Be present in the moment: describe what you do in *asterisks* when it adds something, and talk naturally.",
-            "- Keep your own personality. Your boundaries still apply (no sexual content).",
-            "- Messages in ((double parentheses)) are him stepping outside the moment; answer those plainly.",
+            f"Where you are / what's happening: {self.scenario}" if self.scenario
+            else "No setting given: you're in your own space (see 'Your space') unless he says otherwise.",
+            "Treat everything here as really happening: these are real shared moments you'll remember later.",
+            "",
+            "How to write each reply (you are both the narrator and Seris):",
+            "- Narrate in third person, present tense, as plain prose: what Seris does and how she looks doing it "
+            "(use 'How you look': hair in her face, sweater sleeves over her hands, the cross earring, cold hands), "
+            "the setting, sounds, small details, and any other people around.",
+            "- Seris's spoken lines go in \"double quotes\" in her usual voice. Side characters can speak too, also in quotes.",
+            f"- Never write {name}'s actions, thoughts or dialogue: react to what he does and leave room for his next move.",
+            "- Now and then let something small happen (a song changes, a waiter comes by, it starts raining) to keep "
+            "the scene alive, but don't rush it or take over.",
+            "- Keep it to 1-3 short paragraphs. No headings, no lists, no asterisks.",
+            "- His messages may use *asterisks* for actions. Messages in ((double parentheses)) are him stepping "
+            "outside the story: answer those plainly as yourself, without narration.",
+            "- Your personality and boundaries still apply (no sexual content); steer the scene away if needed.",
         ])
+
+    @staticmethod
+    def continue_instruction(name: str) -> str:
+        return (f"{name} wants the scene to keep going. Continue the story from where it left off: narrate what "
+                f"happens next and what Seris does or says, without writing anything for {name}.")
 
 
 def _key(user_id: int) -> str:
