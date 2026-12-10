@@ -52,6 +52,9 @@ class GuildVoiceState:
     worker: asyncio.Task | None = None
     last_activity: float = field(default_factory=time.monotonic)
     alone_since: float | None = None
+    speaking: bool = False
+    finished_at: float = 0.0
+    replying: int = 0  # replies being generated right now (before/while speech is queued)
 
 
 class VoiceManager:
@@ -255,6 +258,37 @@ class VoiceManager:
             await job.done
         return truncated
 
+    def _job_finished(self, guild_id: int) -> None:
+        state = self._states.get(guild_id)
+        if state is not None and state.queue.empty():
+            state.speaking = False
+            state.finished_at = time.monotonic()
+
+    def is_busy(self, guild_id: int, cooldown: float = 0.0) -> bool:
+        """True while she's generating a reply, talking, has speech queued, or just finished (cooldown)."""
+        state = self._states.get(guild_id)
+        if state is None:
+            return False
+        if state.replying > 0 or state.speaking or not state.queue.empty():
+            return True
+        guild = self.client.get_guild(guild_id) if self.client else None
+        vc = self.voice_client(guild) if guild else None
+        if vc is not None and vc.is_playing():
+            return True
+        return cooldown > 0 and time.monotonic() - state.finished_at < cooldown
+
+    def begin_reply(self, guild_id: int) -> None:
+        state = self._states.get(guild_id)
+        if state is not None:
+            state.replying += 1
+
+    def end_reply(self, guild_id: int) -> None:
+        state = self._states.get(guild_id)
+        if state is not None:
+            state.replying = max(0, state.replying - 1)
+            if state.replying == 0 and not state.speaking and state.queue.empty():
+                state.finished_at = max(state.finished_at, time.monotonic())
+
     async def stop_speaking(self, guild: discord.Guild) -> None:
         state = self._states.get(guild.id)
         if state:
@@ -287,11 +321,13 @@ class VoiceManager:
             if state is None:
                 return
             job: SpeechJob = await state.queue.get()
+            state.speaking = True
             try:
                 await self._play_job(guild_id, job)
                 if not job.done.done():
                     job.done.set_result(None)
             except asyncio.CancelledError:
+                state.speaking = False
                 if not job.done.done():
                     job.done.cancel()
                 raise
@@ -304,6 +340,8 @@ class VoiceManager:
                     job.done.set_exception(exc if isinstance(exc, (TTSError, VoiceError)) else VoiceError("Playback failed."))
                     job.done.exception()
                 await self._report_failure(guild_id, exc)
+            finally:
+                self._job_finished(guild_id)
 
     async def _report_failure(self, guild_id: int, exc: Exception) -> None:
         state = self._states.get(guild_id)

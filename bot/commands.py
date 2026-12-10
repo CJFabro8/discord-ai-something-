@@ -154,6 +154,9 @@ class SerisCommands(commands.Cog):
         if reason:
             await interaction.response.send_message(reason, ephemeral=True)
             return
+        if self.bot.voice.is_busy(guild.id, self.bot.settings.voice_reply_cooldown):
+            await interaction.response.send_message("hold on, let me finish talking first", ephemeral=True)
+            return
         await interaction.response.defer(thinking=True)
         if not self.bot.voice.is_active(guild):
             state = getattr(interaction.user, "voice", None)

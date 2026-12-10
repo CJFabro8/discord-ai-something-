@@ -24,6 +24,7 @@ from bot.media import (
     send_voice_message,
     temp_path,
 )
+from bot.control import ControlService, handle_dm_control
 from bot.memory import MemoryStore
 from bot.vision import ScreenFrame, ScreenWatch, attachment_data_url, image_attachments, mentions_screen
 from bot.stt import create_stt_provider
@@ -98,12 +99,15 @@ class SerisBot(commands.Bot):
             names=tuple({"seris", personalities.get(None).name.lower()}),
         )
         self.listener.on_transcript = self._on_voice_transcript
+        self.listener.is_busy = lambda gid: self.voice.is_busy(gid, self.settings.voice_reply_cooldown)
         if settings.listen_enabled:
             from bot import dave_fix
 
             dave_fix.install()
         self.media = ElevenLabsMedia(settings.elevenlabs_api_key) if (settings.elevenlabs_api_key and settings.media_enabled) else None
         self._media_last: dict[int, float] = {}
+        self.control = ControlService(self)
+        self._panel_runner = None
         self.screen = ScreenWatch(
             settings.screen_webhook_ids, settings.screen_owner_ids,
             settings.screen_min_interval, settings.screen_context_seconds,
@@ -157,6 +161,19 @@ class SerisBot(commands.Bot):
         if self.settings.backup_interval_hours > 0 and self.settings.backup_keep > 0:
             self._background.append(asyncio.create_task(self._backup_loop()))
         self.observer.start()
+        await self.control.load()
+        if self.settings.control_panel_token:
+            if self.settings.control_panel_port:
+                from bot.control_panel import start_panel
+
+                try:
+                    self._panel_runner = await start_panel(
+                        self, self.settings.control_panel_token, self.settings.control_panel_port
+                    )
+                except OSError as exc:
+                    log.error("Couldn't start control panel on port %s: %s", self.settings.control_panel_port, exc)
+            else:
+                log.warning("CONTROL_PANEL_TOKEN is set but no port (CONTROL_PANEL_PORT / SERVER_PORT / PORT)")
         if not self.settings.gossip_guild_ids:
             log.info("GOSSIP_GUILD_IDS not set: Seris only gossips in DMs with GOSSIP_USER_IDS")
 
@@ -193,6 +210,8 @@ class SerisBot(commands.Bot):
         for task in self._background:
             task.cancel()
         self.observer.stop()
+        if self._panel_runner is not None:
+            await self._panel_runner.cleanup()
         try:
             await self.voice.shutdown()
         except Exception:
@@ -268,6 +287,8 @@ class SerisBot(commands.Bot):
             return
         if self.maintenance:
             return
+        if await handle_dm_control(self, message):
+            return
         if self.observer.should_record(message):
             try:
                 await self.observer.store.record(message, message_to_text(message, self.user))
@@ -300,7 +321,16 @@ class SerisBot(commands.Bot):
             vc = self.voice.voice_client(guild)
             in_same_vc = bool(author_voice and author_voice.channel and vc and author_voice.channel.id == vc.channel.id)
             speak_aloud = bool(gs.get("autospeak", 1)) and (message.channel.id == linked or in_same_vc)
+            if speak_aloud and self.voice.is_busy(guild.id, self.settings.voice_reply_cooldown):
+                # Request cooldown: let her finish what she's saying before taking another spoken request.
+                try:
+                    await message.add_reaction("⏳")
+                except discord.HTTPException:
+                    pass
+                return
 
+        if speak_aloud and guild is not None:
+            self.voice.begin_reply(guild.id)
         try:
             async with message.channel.typing():
                 images = await self._images_for(message)
@@ -315,9 +345,13 @@ class SerisBot(commands.Bot):
                     images=images,
                 )
         except AIError as exc:
+            if speak_aloud and guild is not None:
+                self.voice.end_reply(guild.id)
             await self._safe_reply(message, f"*{exc}*")
             return
         except Exception:
+            if speak_aloud and guild is not None:
+                self.voice.end_reply(guild.id)
             log.exception("Failed to generate a reply")
             await self._safe_reply(message, "*Something went wrong on my end. Please try again.*")
             return
@@ -330,6 +364,8 @@ class SerisBot(commands.Bot):
                 await self.voice.speak(guild, result.text, voice_id=voice_id, model=self.settings.voice_tts_model)
             except VoiceError as exc:
                 log.info("Not speaking reply: %s", exc)
+            finally:
+                self.voice.end_reply(guild.id)
 
     async def _on_voice_transcript(self, guild: discord.Guild, member: discord.Member, text: str) -> None:
         """Someone allowed spoke in voice: reply in the linked text channel and out loud."""
@@ -359,20 +395,24 @@ class SerisBot(commands.Bot):
                 log.info("Couldn't speak voice reply: %s", exc)
 
         streaming = self.settings.voice_streaming
-        result = await self.conversation.respond(
-            author=member,
-            guild=guild,
-            channel_id=channel_id or vc.channel.id,
-            text=text,
-            source="voice",
-            voice_mode=True,
-            bot_user_id=self.user.id if self.user else None,
-            images=self._screen_images(guild.id, member.id) if mentions_screen(text) else None,
-            on_sentence=speak_sentence if streaming else None,
-            max_tokens=self.settings.voice_max_tokens,
-        )
-        if not streaming:
-            await speak_sentence(result.text)
+        self.voice.begin_reply(guild.id)
+        try:
+            result = await self.conversation.respond(
+                author=member,
+                guild=guild,
+                channel_id=channel_id or vc.channel.id,
+                text=text,
+                source="voice",
+                voice_mode=True,
+                bot_user_id=self.user.id if self.user else None,
+                images=self._screen_images(guild.id, member.id) if mentions_screen(text) else None,
+                on_sentence=speak_sentence if streaming else None,
+                max_tokens=self.settings.voice_max_tokens,
+            )
+            if not streaming:
+                await speak_sentence(result.text)
+        finally:
+            self.voice.end_reply(guild.id)
         log.info(
             "Voice reply: first audio queued after %.1fs, full reply after %.1fs",
             first_spoken[0] if first_spoken else -1, time.monotonic() - started,

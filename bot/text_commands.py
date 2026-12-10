@@ -42,6 +42,7 @@ HELP_TEXT = """**Chat commands** (just type them, no slash)
 `/voicemessage` `/song` `/sfx`: voice messages, songs, sound effects
 (or just ask me: "send me a voice message", "make a song about…", "make a sound effect of…")
 `/reset`: clear our recent conversation
+(my owner can also DM me `control help` to remote-control me)
 `/status`: health and storage info"""
 
 
