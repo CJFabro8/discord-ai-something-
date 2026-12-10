@@ -348,6 +348,10 @@ Keep the webhook URL private; anyone with it can post in that channel. Only snap
 
 Seris always replies in **English** (`REPLY_LANGUAGE`) unless someone asks for another language. Voice transcription is also locked to English (`STT_LANGUAGE=en`), which stops short or mumbled clips from being misheard as another language. Set `STT_LANGUAGE=auto` to let it detect the language.
 
+### Loyalty to her creator
+
+User `889978165055873134` (everyone in `HUSBAND_USER_IDS` and `BOT_OWNER_IDS`) is always treated as her **creator**, whoever she's talking to. He's only her **husband** while `husband mode on` is active; otherwise she won't call him her husband or act romantic with him. She won't roast, mock, embarrass or make sexual jokes about him to anyone, takes his side when people bait her, and never speculates about his deleted messages. She recognises him by his server nickname, display name and username. Her attitude is still for everyone else.
+
 ### Remote control: talk as Seris (user `889978165055873134` only)
 
 **Option 1: DM her (works now, nothing to install).** Commands:
@@ -618,7 +622,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 94 tests passing:**
+**Tested automatically in this repository (no credentials needed), 96 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
