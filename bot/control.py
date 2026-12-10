@@ -329,6 +329,30 @@ class ControlService:
             ],
         }
 
+    async def rp_models(self) -> dict:
+        stories = self._stories()
+        return {
+            "story_model": await stories.model(),
+            "default_model": self.bot.settings.literouter_model,
+            "available": await stories.ai.list_models(),
+        }
+
+    async def rp_set_model(self, name: str) -> str:
+        """Switch the Story tab's model (tested first). Empty name = back to the default."""
+        from bot.ai import AIError
+
+        stories = self._stories()
+        name = name.strip()[:200]
+        if not name or name == self.bot.settings.literouter_model:
+            await stories.set_model(None)
+            return f"Story model reset to the default ({self.bot.settings.literouter_model})"
+        try:
+            await stories.test_model(name)
+        except AIError as exc:
+            raise ControlError(f"That model didn't work: {exc}") from exc
+        await stories.set_model(name)
+        return f"Story model set to {name}"
+
     async def rp_set_scene(self, scenario: str) -> str:
         user = await self.controller_user()
         await self._stories().set_scenario(user.id, scenario)

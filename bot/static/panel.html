@@ -125,6 +125,14 @@ textarea{min-height:88px;resize:vertical}
     </div>
 
     <div class="card">
+      <h2>Story model <button onclick="setStoryModel('')">Use default</button></h2>
+      <input type="text" id="storymodel" list="modellist" placeholder="model name" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <datalist id="modellist"></datalist>
+      <div class="hint" id="modelhint"></div>
+      <div class="row"><button class="btn" id="modelbtn" onclick="setStoryModel($('storymodel').value)">Switch model</button></div>
+    </div>
+
+    <div class="card">
       <h2>Scene <button onclick="setScene('')">Clear</button></h2>
       <input type="text" id="scene" placeholder="where does the story start? (optional)">
       <div class="phrases" id="presets"></div>
@@ -439,7 +447,24 @@ async function rpLoad() {
       const p = rpPresets.find(x => x.id === el.dataset.p); if (p) { $('scene').value = p.scenario; setScene(p.scenario) }
     });
     renderRp(rpBusy); renderSaved(r.saved || []);
+    if (!loadModels.done) { loadModels.done = true; loadModels() }
   } catch (e) { toast(e.message, true) }
+}
+async function loadModels() {
+  try {
+    const r = await api('/api/rp/models');
+    $('storymodel').value = r.story_model || '';
+    $('storymodel').placeholder = r.default_model + ' (default)';
+    $('modellist').innerHTML = (r.available || []).map(m => `<option value="${esc(m)}">`).join('');
+    $('modelhint').textContent = 'Only used for stories. Now: ' + (r.story_model || r.default_model + ' (default)')
+      + (r.available && r.available.length ? ` · ${r.available.length} models available, start typing to search` : '');
+  } catch (e) { $('modelhint').textContent = e.message }
+}
+async function setStoryModel(name) {
+  $('modelbtn').disabled = true; toast(name ? 'Testing ' + name + '…' : 'Resetting…');
+  try { const r = await api('/api/rp/model', { name }); toast('✅ ' + r.message); log(r.message); loadModels() }
+  catch (e) { toast(e.message, true) }
+  finally { $('modelbtn').disabled = false }
 }
 async function setScene(scenario) {
   try { const r = await api('/api/rp/scene', { scenario }); toast('✅ ' + r.message); rpLoad() }
