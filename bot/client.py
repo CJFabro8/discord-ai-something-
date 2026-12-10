@@ -24,6 +24,7 @@ from bot.media import (
     send_voice_message,
     temp_path,
 )
+from bot.control import ControlService, handle_dm_control
 from bot.memory import MemoryStore
 from bot.vision import ScreenFrame, ScreenWatch, attachment_data_url, image_attachments, mentions_screen
 from bot.stt import create_stt_provider
@@ -105,6 +106,8 @@ class SerisBot(commands.Bot):
             dave_fix.install()
         self.media = ElevenLabsMedia(settings.elevenlabs_api_key) if (settings.elevenlabs_api_key and settings.media_enabled) else None
         self._media_last: dict[int, float] = {}
+        self.control = ControlService(self)
+        self._panel_runner = None
         self.screen = ScreenWatch(
             settings.screen_webhook_ids, settings.screen_owner_ids,
             settings.screen_min_interval, settings.screen_context_seconds,
@@ -158,6 +161,19 @@ class SerisBot(commands.Bot):
         if self.settings.backup_interval_hours > 0 and self.settings.backup_keep > 0:
             self._background.append(asyncio.create_task(self._backup_loop()))
         self.observer.start()
+        await self.control.load()
+        if self.settings.control_panel_token:
+            if self.settings.control_panel_port:
+                from bot.control_panel import start_panel
+
+                try:
+                    self._panel_runner = await start_panel(
+                        self, self.settings.control_panel_token, self.settings.control_panel_port
+                    )
+                except OSError as exc:
+                    log.error("Couldn't start control panel on port %s: %s", self.settings.control_panel_port, exc)
+            else:
+                log.warning("CONTROL_PANEL_TOKEN is set but no port (CONTROL_PANEL_PORT / SERVER_PORT / PORT)")
         if not self.settings.gossip_guild_ids:
             log.info("GOSSIP_GUILD_IDS not set: Seris only gossips in DMs with GOSSIP_USER_IDS")
 
@@ -194,6 +210,8 @@ class SerisBot(commands.Bot):
         for task in self._background:
             task.cancel()
         self.observer.stop()
+        if self._panel_runner is not None:
+            await self._panel_runner.cleanup()
         try:
             await self.voice.shutdown()
         except Exception:
@@ -268,6 +286,8 @@ class SerisBot(commands.Bot):
         if await handle_text_command(self, message):
             return
         if self.maintenance:
+            return
+        if await handle_dm_control(self, message):
             return
         if self.observer.should_record(message):
             try:

@@ -86,6 +86,16 @@ def _id_list(name: str, default: str = "") -> frozenset[int]:
     return frozenset(ids)
 
 
+def _port() -> int | None:
+    for name in ("CONTROL_PANEL_PORT", "SERVER_PORT", "PORT"):
+        raw = _get(name)
+        if raw:
+            if not raw.isdigit() or not 1 <= int(raw) <= 65535:
+                raise ConfigError(f"{name} must be a port number (1-65535), got {raw!r}")
+            return int(raw)
+    return None
+
+
 @dataclass(frozen=True)
 class Settings:
     # Discord
@@ -95,6 +105,9 @@ class Settings:
     husband_user_ids: frozenset[int]
     maintenance_user_ids: frozenset[int]
     dm_allowed_user_ids: frozenset[int]
+    control_user_ids: frozenset[int]
+    control_panel_token: str | None
+    control_panel_port: int | None
     gossip_guild_ids: frozenset[int]
     gossip_user_ids: frozenset[int]
     observe_retention_days: int
@@ -235,6 +248,9 @@ def load_settings(load_dotenv_file: bool = True) -> Settings:
         husband_user_ids=_id_list("HUSBAND_USER_IDS", DEFAULT_HUSBAND_ID),
         maintenance_user_ids=_id_list("MAINTENANCE_USER_IDS", DEFAULT_HUSBAND_ID),
         dm_allowed_user_ids=_id_list("DM_ALLOWED_USER_IDS", DEFAULT_HUSBAND_ID),
+        control_user_ids=_id_list("CONTROL_USER_IDS", DEFAULT_HUSBAND_ID),
+        control_panel_token=_get("CONTROL_PANEL_TOKEN"),
+        control_panel_port=_port(),
         gossip_guild_ids=_id_list("GOSSIP_GUILD_IDS"),
         gossip_user_ids=_id_list("GOSSIP_USER_IDS", DEFAULT_HUSBAND_ID),
         observe_retention_days=_int("OBSERVE_RETENTION_DAYS", 14, 1, 365),

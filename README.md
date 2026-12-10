@@ -239,6 +239,9 @@ Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.exam
 | `GOSSIP_GUILD_IDS` | — | Server(s) where Seris may talk about drama and other servers |
 | `GOSSIP_USER_IDS` | `889978165055873134` | User(s) she'll gossip with in DMs |
 | `DM_ALLOWED_USER_IDS` | `889978165055873134` | The only user(s) Seris answers in DMs; everyone else is ignored |
+| `CONTROL_USER_IDS` | `889978165055873134` | Who can remote-control her (DM commands / panel) |
+| `CONTROL_PANEL_TOKEN` | — | Password for the web control panel (panel is off without it) |
+| `CONTROL_PANEL_PORT` | *(SERVER_PORT / PORT)* | Port for the web control panel |
 | `OBSERVE_RETENTION_DAYS` | `14` | How long raw server messages are kept |
 | `DIGEST_RETENTION_DAYS` | `180` | How long server diary entries are kept |
 | `DIGEST_MIN_MESSAGES` | `25` | New messages needed before a server gets a new diary entry (or 6 hours with at least 5) |
@@ -344,6 +347,31 @@ Keep the webhook URL private; anyone with it can post in that channel. Only snap
 ### Language
 
 Seris always replies in **English** (`REPLY_LANGUAGE`) unless someone asks for another language. Voice transcription is also locked to English (`STT_LANGUAGE=en`), which stops short or mumbled clips from being misheard as another language. Set `STT_LANGUAGE=auto` to let it detect the language.
+
+### Remote control: talk as Seris (user `889978165055873134` only)
+
+**Option 1: DM her (works now, nothing to install).** Commands:
+
+| DM her | What happens |
+|---|---|
+| `say <channel> <text>` | Posts `<text>` as Seris in that channel |
+| `vc <text>` | She says `<text>` out loud in the voice channel she's in |
+| `vm <channel> <text>` | Sends `<text>` as a voice message in her voice |
+| `ask <channel> <topic>` | She writes and posts something about `<topic>` in her own words |
+| `join <voice channel>` / `leave` | Join or leave voice |
+| `puppet <channel>` | **Puppet mode:** everything you DM her is posted as her in that channel, and spoken too if she's in voice in that server. A ✅ reaction confirms each one. `puppet off` stops it |
+| `where` | Lists her servers, voice connections and puppet target |
+| `control help` | Shows this list |
+
+For `<channel>`, long-press a channel → **Copy Link** and paste it (a `#mention` or channel ID also works). Everything said this way is added to her memory of the conversation, so she stays consistent afterwards. Normal DMs that aren't commands (like "say something nice") are still regular chat with her.
+
+**Option 2: web control panel (phone-friendly buttons).** It starts only if you set both of these:
+- `CONTROL_PANEL_TOKEN`: a long password you make up. Anyone who has it can control her, so keep it private.
+- A port: `CONTROL_PANEL_PORT`, or the `SERVER_PORT` / `PORT` your host provides.
+
+Then open `http://<your server address>:<port>/` in Safari and enter the token. ⚠️ I couldn't check whether FadeHost gives bots a public port and address. Look in your FadeHost panel for an allocated port or network address. If there isn't one, use the DM controls.
+
+To let other people control her too, add their IDs to `CONTROL_USER_IDS`.
 
 ### Server awareness and gossip
 
@@ -556,6 +584,8 @@ bot/
   stt.py                 speech-to-text (ElevenLabs Scribe)
   media.py               voice messages, songs (ElevenLabs Music), sound effects
   vision.py              image understanding + screen-watch frames
+  control.py             remote control: DM commands and puppet mode
+  control_panel.py       optional web control panel (token-protected)
 tools/screen_watch.py    runs on your PC: sends screen snapshots for Seris to watch
   tts/
     base.py              provider interface + text cleanup/chunking
@@ -588,7 +618,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 89 tests passing:**
+**Tested automatically in this repository (no credentials needed), 94 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
@@ -597,6 +627,7 @@ pytest                      # run the tests
 - A full conversation run (user message → reply → memory extraction → the memory being used in the next prompt) against the fake server
 - ElevenLabs client against a fake server (audio download, voice-not-found error, voice list), speech text clean-up and chunking
 - **FFmpeg → Opus decoding** with the exact audio source used for voice playback
+- Remote control: channel-link parsing, DM commands, puppet mode on/off, normal DMs still treated as chat, and the web panel's token check and actions
 - Fast voice: streamed AI replies split into sentences (first one released early, hidden reasoning removed), short first speech chunk, and streamed replies still saved to history
 - Vision: images reaching the vision model as content parts, falling back when a model can't read images, screen-frame rules (owner only, freshness, rate limit), unrecorded screen turns, the screen-watch script's change detection and upload format, and the English reply rule
 - Media: request detection, song-length parsing, voice-message Ogg/Opus encoding, duration and waveform, the exact voice-message API payload, and ElevenLabs Music/Sound Effects (including plan and content-rule errors) against a fake server
