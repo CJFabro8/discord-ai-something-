@@ -1,12 +1,14 @@
-"""Private hangout on the panel: chats are remembered like real events."""
+"""Story mode: a Narrator plays Seris; nothing is memorized until End & save."""
 
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from bot.ai import LiteRouterClient, MemoryExtractor
 from bot.chat import ConversationService
 from bot.config import load_settings
-from bot.control import ControlService
+from bot.control import ControlError, ControlService
 from bot.database import Database
 from bot.memory import MemoryStore
 from bot.personality import PersonalityManager
@@ -15,8 +17,7 @@ from tests.test_ai import _ok, provider  # noqa: F401
 ME = 889978165055873134
 
 
-async def test_hangout_flow(provider, env):  # noqa: F811
-    cfg = load_settings(load_dotenv_file=False)
+async def _control(cfg):
     db = Database(cfg.database_path)
     await db.open()
     store = MemoryStore(db)
@@ -25,34 +26,80 @@ async def test_hangout_flow(provider, env):  # noqa: F811
     client = LiteRouterClient(cfg)
     extractor = MemoryExtractor(client, store, cfg)
     convo = ConversationService(cfg, client, store, pm, extractor)
-    me = SimpleNamespace(id=ME, name="orion", display_name="orion", global_name="orion")
-    bot = SimpleNamespace(settings=cfg, store=store, conversation=convo, extractor=extractor, personalities=pm,
-                          get_user=lambda uid: me, is_owner_id=lambda u: False)
-    control = ControlService(bot)
+    me = SimpleNamespace(id=ME, name="orion", display_name="orion")
+    bot = SimpleNamespace(settings=cfg, store=store, conversation=convo, extractor=extractor, ai=client,
+                          personalities=pm, get_user=lambda uid: me, is_owner_id=lambda u: False)
+    return db, client, store, ControlService(bot)
+
+
+async def test_story_flow(provider, env):  # noqa: F811
+    cfg = load_settings(load_dotenv_file=False)
+    db, client, store, control = await _control(cfg)
 
     await control.rp_set_scene("Late-night drive, music on")
-    provider.responses.append((200, _ok("*turns the music down* so where are we going"), {}))
-    reply = await control.rp_send("anywhere, just drive")
-    assert reply.startswith("*turns the music down*")
-    system = provider.requests[-1]["body"]["messages"]
-    assert any("Private time together (this is real)" in m["content"] and "Late-night drive" in m["content"]
-               for m in system if m["role"] == "system")
-    assert "## How you look" in system[0]["content"] and "silver-white hair" in system[0]["content"]
+    provider.responses.append((200, _ok('Neon slides across the windshield. Seris turns the music down. "you\'re quiet tonight."'), {}))
+    await control.rp_send("*rolls the window down*")
+    body = provider.requests[-1]["body"]
+    system = body["messages"][0]["content"]
+    assert "You are the Narrator" in system and "Seris is a character you portray" in system
+    assert "Late-night drive" in system and "silver-white hair" in system
+    assert "Never write orion's actions" in system and "close, not a couple" in system
+    assert body["messages"][1] == {"role": "user", "content": "orion: *rolls the window down*"}
 
+    # Nothing memorized while playing.
+    assert await store.count_memories(ME) == 0
+    assert (await store.stats())["messages"] == 2  # only the story scratch log
+
+    provider.responses.append((200, _ok("Seris glances over, smirking."), {}))
+    assert (await control.rp_retry()) == "Seris glances over, smirking."
+    provider.responses.append((200, _ok("A traffic light turns red ahead."), {}))
+    await control.rp_continue()
     state = await control.rp_state()
-    assert state["scenario"] == "Late-night drive, music on" and len(state["messages"]) == 2
-    assert "cross dangle earring" in state["about"]["appearance"]
+    assert [m["role"] for m in state["messages"]] == ["user", "assistant", "assistant"]
+    assert state["messages"][1]["name"] == "Narrator"
 
-    extraction = {"memories": [{"kind": "event", "content": "orion and Seris went on a late-night drive together.", "importance": 4}],
-                  "relationship": None}
-    provider.responses.append((200, _ok(json.dumps(extraction)), {}))
+    provider.responses.append((200, _ok(json.dumps({"title": "Neon Drive", "summary": "orion and Seris drove through the city at night."})), {}))
     msg = await control.rp_end()
-    assert "Saved 1" in msg
+    assert "Neon Drive" in msg
     mems = await store.list_memories(ME)
-    assert mems[0].content.startswith("orion and Seris went on a late-night drive") and not mems[0].private
-    # Remembered in Discord servers too (not DM-private), and the session starts fresh.
-    assert await store.retrieve(ME, "drive", 5, include_private=False)
+    assert len(mems) == 1 and "Neon Drive" in mems[0].content and not mems[0].private
     state = await control.rp_state()
     assert state["messages"] == [] and state["scenario"] == ""
+    assert state["saved"][0]["title"] == "Neon Drive"
+
+    await control.rp_delete_saved(state["saved"][0]["id"])
+    assert await store.count_memories(ME) == 0 and (await control.rp_state())["saved"] == []
     await client.close()
+    await db.close()
+
+
+async def test_discard_and_married(provider, env):  # noqa: F811
+    cfg = load_settings(load_dotenv_file=False)
+    db, client, store, control = await _control(cfg)
+    await store.set_flag(f"husband_mode:{ME}", "1")
+    provider.responses.append((200, _ok("The café is warm."), {}))
+    await control.rp_send("hi")
+    assert "are married" in provider.requests[-1]["body"]["messages"][0]["content"]
+    await control.rp_discard()
+    assert (await control.rp_state())["messages"] == [] and await store.count_memories(ME) == 0
+    with pytest.raises(ControlError):
+        await control.rp_end()
+    await client.close()
+    await db.close()
+
+
+async def test_migration_wipes_old_hangout_data(tmp_path):
+    path = tmp_path / "seris.db"
+    db = Database(path)
+    await db.open()
+    await db.execute("INSERT INTO messages(scope, role, author_name, content, created_at) VALUES ('site:1','user','o','old',0)")
+    await db.execute("INSERT INTO messages(scope, role, author_name, content, created_at) VALUES ('c:5','user','o','keep',0)")
+    await db.execute("INSERT INTO flags(key, value, updated_at) VALUES ('hangout:1','{}',0)")
+    await db.run(lambda c: c.execute("PRAGMA user_version=3"))
+    await db.close()
+    db = Database(path)
+    await db.open()
+    rows = await db.fetchall("SELECT scope FROM messages")
+    assert [r["scope"] for r in rows] == ["c:5"]
+    assert await db.fetchone("SELECT 1 FROM flags WHERE key='hangout:1'") is None
     await db.close()

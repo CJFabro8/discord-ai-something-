@@ -275,7 +275,7 @@ class ControlService:
             return f"Spoken replies {'on' if value else 'off'} in this server"
         raise ControlError("Unknown switch.")
 
-    # ------------------------------------------------------- private hangout
+    # ------------------------------------------------------------ story mode
     async def controller_user(self) -> discord.abc.User:
         uid = next(iter(self.bot.settings.control_user_ids), None)
         if uid is None:
@@ -288,93 +288,87 @@ class ControlService:
                 raise ControlError("Couldn't look up your Discord account.") from exc
         return user
 
-    async def rp_state(self) -> dict:
-        from bot.roleplay import PRESETS, get_hangout, scope_for_user
+    def _stories(self):
+        from bot.roleplay import StoryService
 
+        if getattr(self, "_story_service", None) is None:
+            self._story_service = StoryService(self.bot.ai if hasattr(self.bot, "ai") else self.bot.conversation.ai,
+                                               self.bot.store, self.bot.settings.memory_model)
+        return self._story_service
+
+    async def _story_ctx(self):
         user = await self.controller_user()
-        hangout = await get_hangout(self.bot.store, user.id)
-        rows = await self.bot.store.recent_history(scope_for_user(user.id), 40, 20000)
-        personality = self.bot.personalities.get(None) if hasattr(self.bot, "personalities") else None
+        personality = self.bot.personalities.get(None)
+        name = getattr(user, "display_name", None) or user.name
+        married = user.id in self.bot.settings.husband_user_ids and await self.bot.store.husband_mode(user.id)
+        return user, personality, name, married
+
+    async def rp_state(self) -> dict:
+        from bot.roleplay import NARRATOR, PRESETS
+
+        user, personality, name, _ = await self._story_ctx()
+        stories = self._stories()
+        history = await stories.history(user.id)
+        saved = await stories.saved(user.id)
         return {
             "about": {
-                "name": personality.name if personality else "Seris",
-                "appearance": " ".join(personality.appearance.split()) if personality else "",
-                "surroundings": " ".join(personality.surroundings.split()) if personality else "",
+                "name": personality.name,
+                "appearance": " ".join(personality.appearance.split()),
+                "surroundings": " ".join(personality.surroundings.split()),
             },
-            "scenario": hangout.scenario if hangout else "",
+            "player": name,
+            "scenario": await stories.scenario(user.id),
             "presets": PRESETS,
             "messages": [
-                {"role": h.role, "name": h.author_name, "text": h.content, "at": h.created_at} for h in rows
+                {"role": h.role, "name": NARRATOR if h.role == "assistant" else name, "text": h.content, "at": h.created_at}
+                for h in history
+            ],
+            "saved": [
+                {"id": s.id, "title": s.title, "summary": s.summary, "scenario": s.scenario, "at": s.created_at}
+                for s in saved
             ],
         }
 
     async def rp_set_scene(self, scenario: str) -> str:
-        from bot.roleplay import clear_hangout, set_hangout
-
         user = await self.controller_user()
-        if not scenario.strip():
-            await clear_hangout(self.bot.store, user.id)
-            return "Setting cleared"
-        await set_hangout(self.bot.store, user.id, scenario)
-        return "Setting updated"
+        await self._stories().set_scenario(user.id, scenario)
+        return "Scene set" if scenario.strip() else "Scene cleared"
+
+    async def _story_call(self, method: str, *args) -> str:
+        user, personality, name, married = await self._story_ctx()
+        try:
+            return await getattr(self._stories(), method)(personality, user.id, name, married, *args)
+        except ValueError as exc:
+            raise ControlError(str(exc)) from exc
 
     async def rp_send(self, text: str) -> str:
-        from bot.roleplay import Hangout, get_hangout, scope_for_user
-
-        if not text.strip():
-            raise ControlError("Say something first.")
-        user = await self.controller_user()
-        hangout = await get_hangout(self.bot.store, user.id) or Hangout(scenario="", started_at=0)
-        name = getattr(user, "display_name", None) or user.name
-        result = await self.bot.conversation.respond(
-            author=user, guild=None, channel_id=None, text=text.strip()[:4000],
-            scope=scope_for_user(user.id),
-            location=f"a private one-on-one hangout with {name} (outside the Discord servers)",
-            private_memories=False,  # remembered like it really happened, usable in Discord too
-            extra_instruction=hangout.prompt(name),
-        )
-        return result.text
-
-    async def rp_retry(self) -> str:
-        """Throw away her last reply and generate a new one for the same message."""
-        from bot.roleplay import scope_for_user
-
-        user = await self.controller_user()
-        text = await self.bot.store.pop_last_turn(scope_for_user(user.id))
-        if text is None:
-            raise ControlError("Nothing to retry yet.")
-        return await self.rp_send(text)
+        return await self._story_call("send", text)
 
     async def rp_continue(self) -> str:
-        """Let the story move on without him saying anything."""
-        from bot.roleplay import Hangout, get_hangout, scope_for_user
+        return await self._story_call("continue_")
 
-        user = await self.controller_user()
-        scope = scope_for_user(user.id)
-        hangout = await get_hangout(self.bot.store, user.id) or Hangout(scenario="", started_at=0)
-        name = getattr(user, "display_name", None) or user.name
-        result = await self.bot.conversation.respond(
-            author=user, guild=None, channel_id=None, text="(no new message; carry the scene on)", record=False,
-            scope=scope, location=f"a private one-on-one hangout with {name} (outside the Discord servers)",
-            private_memories=False,
-            extra_instruction=hangout.prompt(name) + "\n\n" + hangout.continue_instruction(name),
-        )
-        personality = await self.bot.conversation.personality_for(None)
-        await self.bot.conversation.record_assistant(scope, None, None, personality.name, result.text)
-        return result.text
+    async def rp_retry(self) -> str:
+        return await self._story_call("retry")
 
     async def rp_end(self) -> str:
-        """Save what happened into long-term memory now, then start a fresh session."""
-        from bot.roleplay import clear_hangout, scope_for_user
+        """Summarize the story into one memory + the saved-stories archive, then clear it."""
+        user, personality, name, _ = await self._story_ctx()
+        try:
+            story = await self._stories().end_and_save(personality, user.id, name)
+        except ValueError as exc:
+            raise ControlError(str(exc)) from exc
+        return f'Saved "{story.title}". She\'ll remember it.'
 
+    async def rp_discard(self) -> str:
         user = await self.controller_user()
-        scope = scope_for_user(user.id)
-        personality = await self.bot.conversation.personality_for(None)
-        name = getattr(user, "display_name", None) or user.name
-        saved = await self.bot.extractor.extract(user.id, name, scope, personality.name, private=False)
-        await self.bot.store.reset_scope(scope)
-        await clear_hangout(self.bot.store, user.id)
-        return f"Saved {saved} new memor{'y' if saved == 1 else 'ies'}. She'll remember this in Discord."
+        await self._stories().discard(user.id)
+        return "Story discarded (nothing was saved)."
+
+    async def rp_delete_saved(self, story_id: int) -> str:
+        user = await self.controller_user()
+        if not await self._stories().delete_saved(user.id, story_id):
+            raise ControlError("Story not found.")
+        return "Deleted the story and its memory."
 
     async def set_personality(self, guild_id: int, key: str) -> str:
         if not self.bot.personalities.exists(key):

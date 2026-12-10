@@ -29,7 +29,7 @@ from typing import Any, Callable, Iterable, TypeVar
 log = logging.getLogger(__name__)
 T = TypeVar("T")
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -328,7 +328,34 @@ class Database:
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
-        # Future migrations: `if version < 4: ...`
+        if version < 4:
+            # v4: narrated story mode. Archive of finished stories, and a one-time wipe of the old
+            # "Hangout" chat data (its messages and scene settings), which this replaces.
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS stories (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL,
+                        title TEXT NOT NULL,
+                        scenario TEXT NOT NULL DEFAULT '',
+                        summary TEXT NOT NULL,
+                        transcript TEXT NOT NULL,
+                        memory_id INTEGER,
+                        created_at REAL NOT NULL
+                    )"""
+                )
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_stories_user ON stories(user_id, id DESC)")
+                wiped = conn.execute("DELETE FROM messages WHERE scope LIKE 'site:%'").rowcount
+                conn.execute("DELETE FROM flags WHERE key LIKE 'hangout:%'")
+                conn.execute("DELETE FROM scope_state WHERE scope LIKE 'site:%'")
+                conn.execute("PRAGMA user_version=4")
+                conn.execute("COMMIT")
+                log.info("Migrated database schema to v4 (wiped %d old hangout messages)", wiped)
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        # Future migrations: `if version < 5: ...`
 
     async def close(self) -> None:
         if self._conn is None:

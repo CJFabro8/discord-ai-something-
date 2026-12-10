@@ -381,7 +381,12 @@ Then open `http://<your server address>:<port>/` in Safari and enter the token. 
 - **Voice:** join, leave, stop talking.
 - **Switches:** husband mode, wake word, spoken replies and maintenance, plus a personality picker.
 
-**Hangout tab (private roleplay that counts).** It's written like a roleplay story. She **narrates** in third person (the scene, small details, her own actions and expressions, side characters), says her lines in "quotes", and **never writes your actions for you**. **▶ Continue** lets the scene move on without you saying anything, and **↻ Retry** rerolls her last reply. More details: chat one-on-one with Seris on the panel, optionally in a setting. Pick a preset like 🚗 late-night drive, ☕ café or 🎬 movie night, or write your own. Use *asterisks* for actions and ((double parentheses)) to step outside the moment. She treats it as **really happening**: what you do together goes into her long-term memory as real events, so she can bring it up later in Discord. **End & remember** saves it straight away and starts a fresh session (she also saves memories on her own as you talk). Her boundaries still apply here. The tab's **About her** card shows her picture and description. She knows what she looks like (the `appearance` and `surroundings` fields in `seris.toml`) and stays consistent with it in hangouts and whenever it comes up.
+**📖 Story tab (narrated roleplay).** A **Narrator** runs the story. It describes the world and side characters, and plays **Seris as a character** from her personality sheet (looks, voice, attitude). You play yourself, and the Narrator never writes your actions or lines. Pick a scene (presets like 🚗 late-night drive, ☕ rainy café, 🌙 her room at 3am, 🕵️ noir case, 🗡️ fantasy road) or write your own. Use *asterisks* for actions and ((double parentheses)) for notes to the Narrator. **▶ Continue** moves the story on, and **↻ Retry** rerolls the last passage.
+- **Nothing is memorized while you play.** It's a separate scratch story, not her normal chat.
+- **💾 End & save** writes a title and a 2–3 sentence summary into her long-term memory as one memory, so she can remember it in Discord, and files the story under **Saved stories**. Deleting a saved story also deletes that memory.
+- **🗑 Discard** throws the story away without saving anything.
+- If husband mode is on, the Narrator writes you two as married.
+- Updating to this version wipes the old Hangout chat data once (a database upgrade). Memories saved by the old Hangout stay until you remove them with `/memory forget`.
 
 Tip: in Safari, tap Share → **Add to Home Screen** to use it like an app. Note that `.app` web addresses only work over HTTPS, so if `http://<name>.fadehost.app:<port>` won't load, use the server's IP address instead. ⚠️ I couldn't check whether FadeHost gives bots a public port and address. Look in your FadeHost panel for an allocated port or network address. If there isn't one, use the DM controls.
 
@@ -600,7 +605,7 @@ bot/
   vision.py              image understanding + screen-watch frames
   control.py             remote control: DM commands and puppet mode
   control_panel.py       optional web control panel (token-protected)
-  roleplay.py            panel "Hangout": private scenes remembered as real events
+  roleplay.py            panel "Story": Narrator-run roleplay, saved as one memory when you end it
   tasks.py               safe fire-and-forget background tasks
   static/panel.html      the control panel page
 tools/screen_watch.py    runs on your PC: sends screen snapshots for Seris to watch
@@ -635,7 +640,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 103 tests passing:**
+**Tested automatically in this repository (no credentials needed), 104 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
@@ -645,7 +650,7 @@ pytest                      # run the tests
 - ElevenLabs client against a fake server (audio download, voice-not-found error, voice list), speech text clean-up and chunking
 - **FFmpeg → Opus decoding** with the exact audio source used for voice playback
 - Backend hardening: background tasks can't be lost and their errors are logged, panel lockout and health check, per-person memory cap, provider errors returned with HTTP 200, story Retry/Continue
-- Hangout: scene prompt, separate chat history, and "End & remember" saving a non-private memory she can use in servers
+- Story mode: Narrator prompt with Seris as a character, nothing memorized during play, Retry/Continue, End & save writing one memory and an archived story, Discard, deleting a saved story removing its memory, husband mode, and the one-time wipe of old Hangout data
 - Remote control: channel-link parsing, DM commands, puppet mode on/off, normal DMs still treated as chat, and the web panel's token check and actions
 - Fast voice: streamed AI replies split into sentences (first one released early, hidden reasoning removed), short first speech chunk, and streamed replies still saved to history
 - Vision: images reaching the vision model as content parts, falling back when a model can't read images, screen-frame rules (owner only, freshness, rate limit), unrecorded screen turns, the screen-watch script's change detection and upload format, and the English reply rule

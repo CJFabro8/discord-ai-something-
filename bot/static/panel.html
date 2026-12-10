@@ -82,6 +82,11 @@ textarea{min-height:88px;resize:vertical}
 .msg.rp .dlg{color:#fff;font-weight:500}
 .msg.rp .dlg::before,.msg.rp .dlg::after{content:none}
 .rptools{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.msg.narr{max-width:100%;align-self:stretch;background:#1b1a22;border:1px solid #2b2838;border-radius:12px;color:#cfcbe0;line-height:1.6}
+.msg.player{align-self:flex-end;max-width:86%;background:#23252b}
+.story{border-top:1px solid var(--line);padding:10px 0}.story:first-child{border-top:0;padding-top:0}
+.story b{display:block}.story small{color:var(--dim)}.story p{margin:4px 0 0;font-size:14px;color:#cfcfd4}
+.story .del{all:unset;float:right;color:var(--dim);cursor:pointer;padding:2px 6px}
 .typing{align-self:flex-start;color:var(--dim);font-size:14px;padding:6px 4px}
 .typing span{animation:pulse 1s infinite}.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
 .scenebar{font-size:13.5px;color:var(--dim);margin-bottom:8px}.scenebar b{color:var(--text);font-weight:600}
@@ -103,40 +108,47 @@ textarea{min-height:88px;resize:vertical}
 <div id="panel" hidden>
   <div class="tabs" id="tabs">
     <button data-tab="control">🎛️ Control</button>
-    <button data-tab="rp">💬 Hangout</button>
+    <button data-tab="rp">📖 Story</button>
   </div>
 
   <div id="view-rp" hidden>
     <div class="card">
-      <h2>About her</h2>
+      <h2>Cast</h2>
       <div class="about">
         <img src="/avatar.webp" alt="Seris">
         <div>
+          <p><b id="aboutName">Seris</b> <span style="color:var(--dim)">· played by the Narrator</span></p>
           <p id="aboutLook">…</p>
           <details><summary>Her space ▾</summary><p id="aboutSpace" style="margin-top:6px"></p></details>
         </div>
       </div>
     </div>
+
     <div class="card">
-      <h2>Setting <button onclick="setScene('')">Clear</button></h2>
-      <input type="text" id="scene" placeholder="where are you two / what are you doing? (optional)">
+      <h2>Scene <button onclick="setScene('')">Clear</button></h2>
+      <input type="text" id="scene" placeholder="where does the story start? (optional)">
       <div class="phrases" id="presets"></div>
       <div class="row"><button class="btn" onclick="setScene($('scene').value)">Set the scene</button></div>
     </div>
+
     <div class="card">
-      <h2>Just you two</h2>
+      <h2>Story</h2>
       <div class="scenebar" id="scenebar"></div>
-      <div class="chat rpchat" id="rpchat"><div class="empty">Say hi. Whatever happens here, she remembers like it really happened.</div></div>
-      <textarea id="rptext" placeholder="what do you say or do? *asterisks* for actions" style="margin-top:10px;min-height:70px"></textarea>
-      <div class="row">
-        <button class="btn primary" id="rpsend" onclick="rpSend()">Send</button>
-      </div>
+      <div class="chat rpchat" id="rpchat"></div>
+      <textarea id="rptext" placeholder="what do you say or do? *asterisks* for actions, ((notes to the narrator))" style="margin-top:10px;min-height:70px"></textarea>
+      <div class="row"><button class="btn primary" id="rpsend" onclick="rpSend()">Send</button></div>
       <div class="rptools">
         <button class="btn" onclick="rpTool('continue')">▶ Continue</button>
-        <button class="btn" onclick="rpTool('retry')">↻ Retry last</button>
+        <button class="btn" onclick="rpTool('retry')">↻ Retry</button>
+        <button class="btn" onclick="rpEnd()">💾 End &amp; save</button>
+        <button class="btn danger" onclick="rpDiscard()">🗑 Discard</button>
       </div>
-      <div class="row"><button class="btn" onclick="rpEnd()">End &amp; remember</button></div>
-      <div class="hint">Written like a story: she narrates the scene and plays herself, and never acts for you. ▶ Continue lets the scene move on, ↻ Retry rerolls her last reply. "End &amp; remember" saves it into her memory now and starts fresh. Use ((double parentheses)) to talk outside the story.</div>
+      <div class="hint">The Narrator runs the world and plays Seris; you play yourself and it never acts for you. Nothing is remembered while you play. <b>End &amp; save</b> writes a short summary into her memory (she'll remember it in Discord) and files the story below. <b>Discard</b> throws it away.</div>
+    </div>
+
+    <div class="card">
+      <h2>Saved stories</h2>
+      <div id="saved"><div class="empty">No saved stories yet</div></div>
     </div>
   </div>
 
@@ -390,64 +402,81 @@ function setTab(t) {
 }
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
 
-/* hangout */
-let rpBusy = false, rpPresets = [];
+/* story */
+let rpBusy = false, rpPresets = [], rpMessages = [], rpPlayer = 'you';
 function fmtRp(text) {
   return esc(text)
     .replace(/\*([^*\n]{1,300})\*/g, '<em>$1</em>')
     .replace(/(&quot;|“)([^"“”<]{1,600}?)(&quot;|”)/g, '<span class="dlg">“$2”</span>');
 }
-function renderRp(messages, pending) {
+function renderRp(pending) {
   const box = $('rpchat');
-  if (!messages.length && !pending) { box.innerHTML = '<div class="empty">Say hi. Whatever happens here, she remembers like it really happened.</div>'; return }
-  box.innerHTML = messages.map(m =>
-    `<div class="msg rp ${m.role === 'assistant' ? 'me' : ''}"><span class="who">${esc(m.name)} · ${time(m.at)}</span>${fmtRp(m.text)}</div>`
-  ).join('') + (pending ? '<div class="typing">typing<span>.</span><span>.</span><span>.</span></div>' : '');
+  if (!rpMessages.length && !pending) {
+    box.innerHTML = '<div class="empty">Set a scene (or don\'t) and write your first move. Hit ▶ Continue to let the Narrator open the scene.</div>';
+    return;
+  }
+  box.innerHTML = rpMessages.map(m => m.role === 'assistant'
+    ? `<div class="msg rp narr"><span class="who">📖 Narrator</span>${fmtRp(m.text)}</div>`
+    : `<div class="msg rp player"><span class="who">${esc(m.name)}</span>${fmtRp(m.text)}</div>`
+  ).join('') + (pending ? '<div class="typing">the narrator is writing<span>.</span><span>.</span><span>.</span></div>' : '');
   box.scrollTop = box.scrollHeight;
 }
-let rpMessages = [];
+function renderSaved(list) {
+  $('saved').innerHTML = list.length ? list.map(st => `
+    <div class="story"><button class="del" title="Delete story and its memory" onclick="rpDelete(${st.id})">✕</button>
+      <b>${esc(st.title)}</b><small>${new Date(st.at * 1000).toLocaleDateString()}${st.scenario ? ' · ' + esc(st.scenario).slice(0, 60) : ''}</small>
+      <p>${esc(st.summary)}</p></div>`).join('') : '<div class="empty">No saved stories yet</div>';
+}
 async function rpLoad() {
   try {
     const r = await api('/api/rp');
-    rpMessages = r.messages; rpPresets = r.presets;
-    if (r.about) { $('aboutLook').textContent = r.about.appearance || 'No appearance set.'; $('aboutSpace').textContent = r.about.surroundings || '' }
+    rpMessages = r.messages; rpPresets = r.presets; rpPlayer = r.player || 'you';
+    if (r.about) { $('aboutName').textContent = r.about.name; $('aboutLook').textContent = r.about.appearance || ''; $('aboutSpace').textContent = r.about.surroundings || '' }
     $('scene').value = r.scenario || '';
-    $('scenebar').innerHTML = r.scenario ? 'Scene: <b>' + esc(r.scenario) + '</b>' : 'No setting, just hanging out';
+    $('scenebar').innerHTML = r.scenario ? 'Scene: <b>' + esc(r.scenario) + '</b>' : 'Scene: <b>her room, late at night</b> (default)';
     $('presets').innerHTML = rpPresets.map(p => `<span class="phrase" data-p="${p.id}">${esc(p.name)}</span>`).join('');
     $('presets').querySelectorAll('.phrase').forEach(el => el.onclick = () => {
       const p = rpPresets.find(x => x.id === el.dataset.p); if (p) { $('scene').value = p.scenario; setScene(p.scenario) }
     });
-    renderRp(rpMessages, rpBusy);
+    renderRp(rpBusy); renderSaved(r.saved || []);
   } catch (e) { toast(e.message, true) }
 }
 async function setScene(scenario) {
-  try { const r = await api('/api/rp/scene', { scenario }); toast('✅ ' + r.message); log('Hangout: ' + r.message); rpLoad() }
+  try { const r = await api('/api/rp/scene', { scenario }); toast('✅ ' + r.message); rpLoad() }
   catch (e) { toast(e.message, true) }
 }
-async function rpSend() {
-  const text = $('rptext').value.trim();
-  if (!text || rpBusy) return;
-  rpBusy = true; $('rpsend').disabled = true; $('rptext').value = '';
-  rpMessages.push({ role: 'user', name: 'you', text, at: Date.now() / 1000 });
-  renderRp(rpMessages, true);
-  try { await api('/api/rp/send', { text }); }
-  catch (e) { toast(e.message, true); $('rptext').value = text }
-  finally { rpBusy = false; $('rpsend').disabled = false; rpLoad() }
-}
-async function rpTool(kind) {
+async function rpRun(kind, body) {
   if (rpBusy) return;
   rpBusy = true; $('rpsend').disabled = true;
-  if (kind === 'retry') { const i = rpMessages.map(m => m.role).lastIndexOf('assistant'); if (i >= 0) rpMessages = rpMessages.slice(0, i) }
-  renderRp(rpMessages, true);
-  try { await api('/api/rp/' + kind, {}) }
-  catch (e) { toast(e.message, true) }
+  renderRp(true);
+  try { await api('/api/rp/' + kind, body || {}) }
+  catch (e) { toast(e.message, true); if (kind === 'send') $('rptext').value = body.text }
   finally { rpBusy = false; $('rpsend').disabled = false; rpLoad() }
 }
+function rpSend() {
+  const text = $('rptext').value.trim();
+  if (!text || rpBusy) return;
+  $('rptext').value = '';
+  rpMessages.push({ role: 'user', name: rpPlayer, text, at: Date.now() / 1000 });
+  rpRun('send', { text });
+}
+function rpTool(kind) {
+  if (kind === 'retry') { const i = rpMessages.map(m => m.role).lastIndexOf('assistant'); if (i >= 0) rpMessages = rpMessages.slice(0, i) }
+  rpRun(kind);
+}
 async function rpEnd() {
-  if (!confirm('End this hangout and save it to her memory?')) return;
-  toast('Saving to her memory…');
-  try { const r = await api('/api/rp/end', {}); toast('✅ ' + r.message); log('Hangout ended: ' + r.message); rpLoad() }
+  if (!confirm('End the story and save a summary to her memory?')) return;
+  toast('Saving…');
+  try { const r = await api('/api/rp/end', {}); toast('✅ ' + r.message); log('Story: ' + r.message); rpLoad() }
   catch (e) { toast(e.message, true) }
+}
+async function rpDiscard() {
+  if (!confirm('Throw this story away? Nothing will be saved.')) return;
+  try { const r = await api('/api/rp/discard', {}); toast(r.message); rpLoad() } catch (e) { toast(e.message, true) }
+}
+async function rpDelete(id) {
+  if (!confirm('Delete this saved story and the memory she has of it?')) return;
+  try { const r = await api('/api/rp/delete', { id }); toast(r.message); rpLoad() } catch (e) { toast(e.message, true) }
 }
 $('rptext').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.matchMedia('(pointer:fine)').matches) { e.preventDefault(); rpSend() }
