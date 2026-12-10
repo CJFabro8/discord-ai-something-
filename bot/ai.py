@@ -169,6 +169,24 @@ class LiteRouterClient:
                         continue
                     raise AIError("I couldn't reach my AI provider. Please try again shortly.") from exc
 
+    async def list_models(self) -> list[str]:
+        """Model IDs from the provider's OpenAI-style GET /models (empty if unsupported). Cached 10 minutes."""
+        cached = getattr(self, "_models_cache", None)
+        if cached and time.monotonic() - cached[0] < 600:
+            return cached[1]
+        try:
+            session = await self._get_session()
+            async with session.get(f"{self.settings.literouter_base_url}/models") as resp:
+                if resp.status != 200:
+                    return []
+                data = await resp.json(content_type=None)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            return []
+        items = data.get("data", data) if isinstance(data, dict) else data
+        models = sorted({str(m.get("id")) for m in items if isinstance(m, dict) and m.get("id")}) if isinstance(items, list) else []
+        self._models_cache = (time.monotonic(), models)
+        return models
+
     @staticmethod
     async def _read_stream(resp: aiohttp.ClientResponse, on_delta) -> str:
         """Read an OpenAI-style SSE stream, forwarding text deltas. Not retried once started."""

@@ -386,6 +386,7 @@ Then open `http://<your server address>:<port>/` in Safari and enter the token. 
 - **💾 End & save** writes a title and a 2–3 sentence summary into her long-term memory as one memory, so she can remember it in Discord, and files the story under **Saved stories**. Deleting a saved story also deletes that memory.
 - **🗑 Discard** throws the story away without saving anything.
 - If husband mode is on, the Narrator writes you two as married.
+- **Story model:** the tab has its own model picker, filled from LiteRouter's model list when it provides one, or type a name. It's tested before switching, saved across restarts, and **only used for stories**. Her normal Discord chat keeps `LITEROUTER_MODEL`. Tap **Use default** to switch back.
 - Updating to this version wipes the old Hangout chat data once (a database upgrade). Memories saved by the old Hangout stay until you remove them with `/memory forget`.
 
 Tip: in Safari, tap Share → **Add to Home Screen** to use it like an app. Note that `.app` web addresses only work over HTTPS, so if `http://<name>.fadehost.app:<port>` won't load, use the server's IP address instead. ⚠️ I couldn't check whether FadeHost gives bots a public port and address. Look in your FadeHost panel for an allocated port or network address. If there isn't one, use the DM controls.
@@ -640,7 +641,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 104 tests passing:**
+**Tested automatically in this repository (no credentials needed), 105 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts

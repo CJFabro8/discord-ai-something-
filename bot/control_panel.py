@@ -88,6 +88,12 @@ def create_app(bot: "SerisBot", token: str) -> web.Application:
         except ControlError as exc:
             return web.json_response({"error": str(exc)}, status=400)
 
+    async def rp_models(_: web.Request) -> web.Response:
+        try:
+            return web.json_response(await control.rp_models())
+        except ControlError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+
     async def rp_action(request: web.Request) -> web.Response:
         try:
             data = await request.json()
@@ -105,6 +111,8 @@ def create_app(bot: "SerisBot", token: str) -> web.Application:
                 return web.json_response({"ok": True, "reply": await control.rp_retry()})
             if kind == "continue":
                 return web.json_response({"ok": True, "reply": await control.rp_continue()})
+            if kind == "model":
+                return web.json_response({"ok": True, "message": await control.rp_set_model(str(data.get("name", "")))})
             if kind == "discard":
                 return web.json_response({"ok": True, "message": await control.rp_discard()})
             if kind == "delete":
@@ -178,6 +186,7 @@ def create_app(bot: "SerisBot", token: str) -> web.Application:
     app.router.add_get("/api/state", state)
     app.router.add_get("/api/history", history)
     app.router.add_get("/api/rp", rp_state)
+    app.router.add_get("/api/rp/models", rp_models)
     app.router.add_post("/api/rp/{kind}", rp_action)
     app.router.add_post("/api/{kind}", action)
     return app

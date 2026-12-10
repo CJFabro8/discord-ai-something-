@@ -103,3 +103,24 @@ async def test_migration_wipes_old_hangout_data(tmp_path):
     assert [r["scope"] for r in rows] == ["c:5"]
     assert await db.fetchone("SELECT 1 FROM flags WHERE key='hangout:1'") is None
     await db.close()
+
+
+async def test_story_model_switch(provider, env):  # noqa: F811
+    cfg = load_settings(load_dotenv_file=False)
+    db, client, store, control = await _control(cfg)
+    # A model that fails the test call is rejected and not saved.
+    provider.responses.append((404, {"error": {"message": "model not found"}}, {}))
+    with pytest.raises(ControlError, match="didn't work"):
+        await control.rp_set_model("nope-model")
+    assert (await control.rp_models())["story_model"] is None
+    # A working model is saved and used for the story only.
+    provider.responses.append((200, _ok("ok"), {}))
+    await control.rp_set_model("story-model-x")
+    provider.responses.append((200, _ok("The rain starts."), {}))
+    await control.rp_send("hi")
+    assert provider.requests[-1]["body"]["model"] == "story-model-x"
+    assert cfg.literouter_model == "test-model"  # normal chat model untouched
+    msg = await control.rp_set_model("")
+    assert "reset" in msg and (await control.rp_models())["story_model"] is None
+    await client.close()
+    await db.close()

@@ -40,6 +40,9 @@ PRESETS = [
 ]
 
 
+MODEL_FLAG = "story_model"
+
+
 def scope_for_user(user_id: int) -> str:
     return f"story:{user_id}"
 
@@ -123,6 +126,18 @@ class StoryService:
         self.store = store
         self.memory_model = memory_model
 
+    # ------------------------------------------------------------ model
+    async def model(self) -> str | None:
+        """The model used for stories, or None to use the bot's default model."""
+        return await self.store.get_flag(MODEL_FLAG)
+
+    async def set_model(self, name: str | None) -> None:
+        await self.store.set_flag(MODEL_FLAG, (name or "").strip() or None)
+
+    async def test_model(self, name: str) -> None:
+        """Raise AIError if the model doesn't answer (wrong name, no access...)."""
+        await self.ai.chat([{"role": "user", "content": "Reply with the word ok."}], model=name, max_tokens=5, retries=1)
+
     # ------------------------------------------------------------ scene
     async def scenario(self, user_id: int) -> str:
         return await self.store.get_flag(_flag(user_id)) or ""
@@ -137,7 +152,7 @@ class StoryService:
     async def _narrate(self, p: Personality, user_id: int, player: str, married: bool, extra: str | None = None) -> str:
         history = await self.history(user_id, 40)
         messages = build_messages(p, player, await self.scenario(user_id), married, history, extra)
-        text = await self.ai.chat(messages, max_tokens=500)
+        text = await self.ai.chat(messages, model=await self.model(), max_tokens=500)
         await self.store.add_message(scope=scope_for_user(user_id), guild_id=None, channel_id=None, user_id=None,
                                      role="assistant", author_name=NARRATOR, content=text)
         return text
@@ -186,7 +201,7 @@ class StoryService:
         transcript = "\n\n".join(f"{player}: {h.content}" if h.role == "user" else h.content for h in history)
         raw = await self.ai.chat(
             [{"role": "user", "content": _SUMMARY_PROMPT.format(player=player, name=p.name, transcript=transcript[-24000:])}],
-            model=self.memory_model, temperature=0.3, max_tokens=300, json_mode=True,
+            model=await self.model() or self.memory_model, temperature=0.3, max_tokens=300, json_mode=True,
         )
         data = parse_json_object(raw)
         title = str(data.get("title") or "Untitled story").strip()[:80]
