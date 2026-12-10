@@ -107,6 +107,7 @@ class Settings:
     dm_allowed_user_ids: frozenset[int]
     control_user_ids: frozenset[int]
     control_panel_token: str | None
+    story_allow_mature: bool
     control_panel_port: int | None
     gossip_guild_ids: frozenset[int]
     gossip_user_ids: frozenset[int]
@@ -251,6 +252,7 @@ def load_settings(load_dotenv_file: bool = True) -> Settings:
         dm_allowed_user_ids=_id_list("DM_ALLOWED_USER_IDS", DEFAULT_HUSBAND_ID),
         control_user_ids=_id_list("CONTROL_USER_IDS", DEFAULT_HUSBAND_ID),
         control_panel_token=_get("CONTROL_PANEL_TOKEN"),
+        story_allow_mature=_bool("STORY_ALLOW_MATURE", False),
         control_panel_port=_port(),
         gossip_guild_ids=_id_list("GOSSIP_GUILD_IDS"),
         gossip_user_ids=_id_list("GOSSIP_USER_IDS", DEFAULT_HUSBAND_ID),

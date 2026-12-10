@@ -124,3 +124,46 @@ async def test_story_model_switch(provider, env):  # noqa: F811
     assert "reset" in msg and (await control.rp_models())["story_model"] is None
     await client.close()
     await db.close()
+
+
+async def test_style_presets_notes_and_mature_gate(provider, env):  # noqa: F811
+    cfg = load_settings(load_dotenv_file=False)
+    assert cfg.story_allow_mature is False
+    db, client, store, control = await _control(cfg)
+    state = await control.rp_presets()
+    assert state["active"] == "default" and not state["mature_allowed"]
+    assert next(p for p in state["presets"] if p["id"] == "mature")["locked"]
+    with pytest.raises(ControlError, match="STORY_ALLOW_MATURE"):
+        await control.rp_preset_action({"action": "select", "id": "mature"})
+
+    await control.rp_preset_action({"action": "select", "id": "slowburn"})
+    await control.rp_preset_action({"action": "notes", "text": "Write longer passages."})
+    await control.rp_preset_action({"action": "save", "name": "Mine", "prompt": "Lots of city detail."})
+    provider.responses.append((200, _ok("Night."), {}))
+    await control.rp_send("hi")
+    system = provider.requests[-1]["body"]["messages"][0]["content"]
+    assert "Lots of city detail." in system and "Write longer passages." in system
+    assert "no sexual content" in system
+    custom = next(p for p in (await control.rp_presets())["presets"] if p["custom"])
+    await control.rp_preset_action({"action": "delete", "id": custom["id"]})
+    assert (await control.rp_presets())["active"] == "default"
+    await client.close()
+    await db.close()
+
+
+async def test_mature_mode_when_allowed(provider, env):  # noqa: F811
+    env.setenv("STORY_ALLOW_MATURE", "true")
+    cfg = load_settings(load_dotenv_file=False)
+    db, client, store, control = await _control(cfg)
+    await control.rp_preset_action({"action": "select", "id": "mature"})
+    provider.responses.append((200, _ok("The room is quiet."), {}))
+    await control.rp_send("hi")
+    system = provider.requests[-1]["body"]["messages"][0]["content"]
+    assert "Mature mode" in system and "Every character is an adult" in system and "no sexual content" not in system
+    provider.responses.append((200, _ok(json.dumps({"title": "Quiet Night", "summary": "orion and Seris spent the night talking."})), {}))
+    await control.rp_end()
+    assert "non-explicit" in provider.requests[-1]["body"]["messages"][0]["content"]
+    mem = (await store.list_memories(ME))[0]
+    assert mem.private  # never surfaced in servers
+    await client.close()
+    await db.close()

@@ -242,6 +242,7 @@ Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.exam
 | `CONTROL_USER_IDS` | `889978165055873134` | Who can remote-control her (DM commands / panel) |
 | `CONTROL_PANEL_TOKEN` | — | Password for the web control panel (panel is off without it) |
 | `CONTROL_PANEL_PORT` | *(SERVER_PORT / PORT)* | Port for the web control panel |
+| `STORY_ALLOW_MATURE` | `false` | Allow 🔞 mature narrator presets in the panel's Story tab (adults-only, private) |
 | `OBSERVE_RETENTION_DAYS` | `14` | How long raw server messages are kept |
 | `DIGEST_RETENTION_DAYS` | `180` | How long server diary entries are kept |
 | `DIGEST_MIN_MESSAGES` | `25` | New messages needed before a server gets a new diary entry (or 6 hours with at least 5) |
@@ -386,6 +387,8 @@ Then open `http://<your server address>:<port>/` in Safari and enter the token. 
 - **💾 End & save** writes a title and a 2–3 sentence summary into her long-term memory as one memory, so she can remember it in Discord, and files the story under **Saved stories**. Deleting a saved story also deletes that memory.
 - **🗑 Discard** throws the story away without saving anything.
 - If husband mode is on, the Narrator writes you two as married.
+- **Narrator style presets:** 📖 Default, 🕯️ Slow-burn romance, ☕ Cozy, 🌑 Dark & gritty, 😂 Chaotic comedy, 🗺️ Adventure, 🔞 Mature. You can also write **your own instructions** to the narrator (always applied) and **save them as presets** of your own.
+- **🔞 Mature mode** is off until the bot owner sets `STORY_ALLOW_MATURE=true` in FadeHost. When on, it applies only to the Story tab. The prompt states every character is an adult and rules out anything involving minors or non-consent. Stories that used mature mode are saved as a **private** memory with a **non-explicit** summary, so they never come up in servers. Your AI model's own content rules still apply; some models refuse explicit writing whatever the prompt says, so use **Story model** to pick one that suits.
 - **Story model:** the tab has its own model picker, filled from LiteRouter's model list when it provides one, or type a name. It's tested before switching, saved across restarts, and **only used for stories**. Her normal Discord chat keeps `LITEROUTER_MODEL`. Tap **Use default** to switch back.
 - Updating to this version wipes the old Hangout chat data once (a database upgrade). Memories saved by the old Hangout stay until you remove them with `/memory forget`.
 
@@ -641,7 +644,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 105 tests passing:**
+**Tested automatically in this repository (no credentials needed), 107 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts

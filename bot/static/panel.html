@@ -87,6 +87,8 @@ textarea{min-height:88px;resize:vertical}
 .story{border-top:1px solid var(--line);padding:10px 0}.story:first-child{border-top:0;padding-top:0}
 .story b{display:block}.story small{color:var(--dim)}.story p{margin:4px 0 0;font-size:14px;color:#cfcfd4}
 .story .del{all:unset;float:right;color:var(--dim);cursor:pointer;padding:2px 6px}
+.phrase.on{background:#2a2040;border-color:var(--acc);color:#fff}
+.phrase.locked{opacity:.45}
 .typing{align-self:flex-start;color:var(--dim);font-size:14px;padding:6px 4px}
 .typing span{animation:pulse 1s infinite}.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
 .scenebar{font-size:13.5px;color:var(--dim);margin-bottom:8px}.scenebar b{color:var(--text);font-weight:600}
@@ -130,6 +132,20 @@ textarea{min-height:88px;resize:vertical}
       <datalist id="modellist"></datalist>
       <div class="hint" id="modelhint"></div>
       <div class="row"><button class="btn" id="modelbtn" onclick="setStoryModel($('storymodel').value)">Switch model</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Narrator style</h2>
+      <div class="phrases" id="stylelist"></div>
+      <div class="hint" id="styledesc"></div>
+      <label for="stylenotes">Your instructions to the narrator (always applied)</label>
+      <textarea id="stylenotes" placeholder="e.g. write longer passages, more inner tension, Seris swears more, describe the city more…" style="min-height:80px"></textarea>
+      <div class="row"><button class="btn" onclick="saveNotes()">Save instructions</button></div>
+      <details style="margin-top:10px"><summary>＋ Save these instructions as a new preset</summary>
+        <input type="text" id="presetname" placeholder="preset name" style="margin-top:8px">
+        <label class="check" id="maturewrap"><input type="checkbox" id="presetmature"> 🔞 Mature preset</label>
+        <div class="row"><button class="btn" onclick="savePreset()">Save preset</button></div>
+      </details>
     </div>
 
     <div class="card">
@@ -447,7 +463,41 @@ async function rpLoad() {
       const p = rpPresets.find(x => x.id === el.dataset.p); if (p) { $('scene').value = p.scenario; setScene(p.scenario) }
     });
     renderRp(rpBusy); renderSaved(r.saved || []);
-    if (!loadModels.done) { loadModels.done = true; loadModels() }
+    if (!loadModels.done) { loadModels.done = true; loadModels(); loadPresets() }
+  } catch (e) { toast(e.message, true) }
+}
+let stylePresets = [];
+async function loadPresets() {
+  try {
+    const r = await api('/api/rp/presets');
+    stylePresets = r.presets;
+    $('stylelist').innerHTML = r.presets.map(p =>
+      `<span class="phrase ${p.id === r.active ? 'on' : ''} ${p.locked ? 'locked' : ''}" data-id="${esc(p.id)}">${esc(p.name)}${p.mature && !p.name.includes('🔞') ? ' 🔞' : ''}${p.locked ? ' 🔒' : ''}${p.custom ? ` <span class="x" data-del="${esc(p.id)}">✕</span>` : ''}</span>`
+    ).join('');
+    const active = r.presets.find(p => p.id === r.active);
+    $('styledesc').textContent = active ? active.prompt : '';
+    if (document.activeElement !== $('stylenotes')) $('stylenotes').value = r.notes || '';
+    $('maturewrap').style.display = r.mature_allowed ? 'flex' : 'none';
+    $('stylelist').querySelectorAll('.phrase').forEach(el => el.onclick = async e => {
+      if (e.target.dataset.del) {
+        if (!confirm('Delete this preset?')) return;
+        try { await api('/api/rp/preset', { action: 'delete', id: e.target.dataset.del }); loadPresets() } catch (err) { toast(err.message, true) }
+        return;
+      }
+      try { const res = await api('/api/rp/preset', { action: 'select', id: el.dataset.id }); toast('✅ ' + res.message); loadPresets() }
+      catch (err) { toast(err.message, true) }
+    });
+  } catch (e) { $('styledesc').textContent = e.message }
+}
+async function saveNotes() {
+  try { const r = await api('/api/rp/preset', { action: 'notes', text: $('stylenotes').value }); toast('✅ ' + r.message) } catch (e) { toast(e.message, true) }
+}
+async function savePreset() {
+  const name = $('presetname').value.trim(), prompt = $('stylenotes').value.trim();
+  if (!name || !prompt) { toast('Write instructions above and give the preset a name', true); return }
+  try {
+    const r = await api('/api/rp/preset', { action: 'save', name, prompt, mature: $('presetmature').checked });
+    toast('✅ ' + r.message); $('presetname').value = ''; loadPresets();
   } catch (e) { toast(e.message, true) }
 }
 async function loadModels() {
