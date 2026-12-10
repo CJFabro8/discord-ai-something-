@@ -17,6 +17,7 @@ import aiohttp
 from bot.config import Settings
 from bot.memory import HistoryMessage, Memory, MemoryStore, similarity
 from bot.personality import Personality
+from bot.tasks import spawn
 
 log = logging.getLogger(__name__)
 
@@ -204,6 +205,13 @@ class LiteRouterClient:
     def _extract_content(text: str) -> str:
         try:
             data = json.loads(text)
+            if isinstance(data, dict) and "error" in data and not data.get("choices"):
+                # Some gateways return HTTP 200 with an error body.
+                detail = _error_detail(text)
+                log.error("AI provider returned an error with HTTP 200: %s", detail[:300])
+                if "rate" in detail.lower() or "quota" in detail.lower() or "limit" in detail.lower():
+                    raise AIRateLimited("I'm being rate-limited by my AI provider. Give me a moment and try again.")
+                raise AIError("My AI provider returned an error. Please try again in a bit.")
             choice = data["choices"][0]
             content = choice.get("message", {}).get("content")
             if content is None:
@@ -447,8 +455,7 @@ class MemoryExtractor:
         if user_id in self._pending:
             return
         self._pending.add(user_id)
-        task = asyncio.create_task(self._run(user_id, display_name, scope, personality_name, private))
-        task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+        spawn(self._run(user_id, display_name, scope, personality_name, private), name="memory-extract")
 
     async def _run(self, user_id: int, display_name: str, scope: str, personality_name: str, private: bool) -> None:
         try:

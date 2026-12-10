@@ -269,6 +269,7 @@ Set these in the FadeHost panel. **Never** put real values in GitHub. `.env.exam
 | `HISTORY_CHAR_BUDGET` | `8000` | Character limit for that context |
 | `HISTORY_RETENTION_PER_CHANNEL` | `1000` | Recent-history rows kept per channel |
 | `MEMORY_TOP_K` | `8` | Long-term memories included per reply |
+| `MEMORY_MAX_PER_USER` | `400` | Most long-term memories kept per person (least important/least used are dropped first; `0` = no limit) |
 | `MEMORY_MIN_IMPORTANCE` | `3` | Minimum importance (1–5) for auto-saved memories |
 | `MEMORY_EXTRACT_EVERY` | `3` | Look for new memories every N messages per person |
 | `USER_COOLDOWN_SECONDS` | `2` | Anti-spam delay per person |
@@ -380,11 +381,11 @@ Then open `http://<your server address>:<port>/` in Safari and enter the token. 
 - **Voice:** join, leave, stop talking.
 - **Switches:** husband mode, wake word, spoken replies and maintenance, plus a personality picker.
 
-**Hangout tab (private roleplay that counts):** chat one-on-one with Seris on the panel, optionally in a setting. Pick a preset like 🚗 late-night drive, ☕ café or 🎬 movie night, or write your own. Use *asterisks* for actions and ((double parentheses)) to step outside the moment. She treats it as **really happening**: what you do together goes into her long-term memory as real events, so she can bring it up later in Discord. **End & remember** saves it straight away and starts a fresh session (she also saves memories on her own as you talk). Her boundaries still apply here. The tab's **About her** card shows her picture and description. She knows what she looks like (the `appearance` and `surroundings` fields in `seris.toml`) and stays consistent with it in hangouts and whenever it comes up.
+**Hangout tab (private roleplay that counts).** It's written like a roleplay story. She **narrates** in third person (the scene, small details, her own actions and expressions, side characters), says her lines in "quotes", and **never writes your actions for you**. **▶ Continue** lets the scene move on without you saying anything, and **↻ Retry** rerolls her last reply. More details: chat one-on-one with Seris on the panel, optionally in a setting. Pick a preset like 🚗 late-night drive, ☕ café or 🎬 movie night, or write your own. Use *asterisks* for actions and ((double parentheses)) to step outside the moment. She treats it as **really happening**: what you do together goes into her long-term memory as real events, so she can bring it up later in Discord. **End & remember** saves it straight away and starts a fresh session (she also saves memories on her own as you talk). Her boundaries still apply here. The tab's **About her** card shows her picture and description. She knows what she looks like (the `appearance` and `surroundings` fields in `seris.toml`) and stays consistent with it in hangouts and whenever it comes up.
 
 Tip: in Safari, tap Share → **Add to Home Screen** to use it like an app. Note that `.app` web addresses only work over HTTPS, so if `http://<name>.fadehost.app:<port>` won't load, use the server's IP address instead. ⚠️ I couldn't check whether FadeHost gives bots a public port and address. Look in your FadeHost panel for an allocated port or network address. If there isn't one, use the DM controls.
 
-To let other people control her too, add their IDs to `CONTROL_USER_IDS`.
+To let other people control her too, add their IDs to `CONTROL_USER_IDS`. After 8 wrong tokens from the same address in 10 minutes, the panel locks that address out for the rest of the 10 minutes. `/healthz` is a public health check that returns `{"ok": true}` and no private data.
 
 ### Server awareness and gossip
 
@@ -600,6 +601,7 @@ bot/
   control.py             remote control: DM commands and puppet mode
   control_panel.py       optional web control panel (token-protected)
   roleplay.py            panel "Hangout": private scenes remembered as real events
+  tasks.py               safe fire-and-forget background tasks
   static/panel.html      the control panel page
 tools/screen_watch.py    runs on your PC: sends screen snapshots for Seris to watch
   tts/
@@ -633,7 +635,7 @@ pytest                      # run the tests
 
 ## 14. What was tested and what wasn't
 
-**Tested automatically in this repository (no credentials needed), 98 tests passing:**
+**Tested automatically in this repository (no credentials needed), 103 tests passing:**
 - Config validation, missing-variable errors, base URL clean-up
 - Storage checks: a missing `/data` gives a clear error and exit code 3. The database file is created with all tables, WAL mode and schema version, and **data survives closing and reopening the database**
 - Transaction rollback, backup rotation, the restore-from-upload flow, rejection of corrupt backups, and the backup and restore scripts
@@ -642,6 +644,7 @@ pytest                      # run the tests
 - A full conversation run (user message → reply → memory extraction → the memory being used in the next prompt) against the fake server
 - ElevenLabs client against a fake server (audio download, voice-not-found error, voice list), speech text clean-up and chunking
 - **FFmpeg → Opus decoding** with the exact audio source used for voice playback
+- Backend hardening: background tasks can't be lost and their errors are logged, panel lockout and health check, per-person memory cap, provider errors returned with HTTP 200, story Retry/Continue
 - Hangout: scene prompt, separate chat history, and "End & remember" saving a non-private memory she can use in servers
 - Remote control: channel-link parsing, DM commands, puppet mode on/off, normal DMs still treated as chat, and the web panel's token check and actions
 - Fast voice: streamed AI replies split into sentences (first one released early, hidden reasoning removed), short first speech chunk, and streamed replies still saved to history

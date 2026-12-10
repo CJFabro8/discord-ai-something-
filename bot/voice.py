@@ -24,6 +24,7 @@ from pathlib import Path
 import discord
 
 from bot.tts import TTSError, TTSProvider, chunk_text, clean_for_speech, limit_text
+from bot.tasks import spawn
 
 log = logging.getLogger(__name__)
 
@@ -222,7 +223,7 @@ class VoiceManager:
                     if state.worker:
                         state.worker.cancel()
 
-            asyncio.create_task(_confirm())
+            spawn(_confirm(), name="voice-disconnect-check")
 
     async def shutdown(self) -> None:
         if self._idle_task:

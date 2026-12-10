@@ -54,6 +54,7 @@ except ImportError:  # pragma: no cover
     HAS_DAVEY = False
 
 from bot.stt import STTError, STTProvider
+from bot.tasks import spawn
 
 log = logging.getLogger(__name__)
 
@@ -374,7 +375,7 @@ class VoiceListener:
                     log.info("Ignored speech in guild %s: still replying/talking", guild.id)
                 continue
             for user_id, pcm in collector.pop_finished():
-                asyncio.create_task(self._handle(guild, user_id, pcm))
+                spawn(self._handle(guild, user_id, pcm), name="voice-utterance")
             now = time.monotonic()
             if sink is not None and now - last_report >= 10:
                 last_report = now

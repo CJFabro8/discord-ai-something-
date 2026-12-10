@@ -175,6 +175,7 @@ class Settings:
     history_char_budget: int
     history_retention_per_channel: int
     memory_top_k: int
+    memory_max_per_user: int
     memory_min_importance: int
     memory_extract_every: int
     user_cooldown_seconds: float
@@ -310,6 +311,7 @@ def load_settings(load_dotenv_file: bool = True) -> Settings:
         history_char_budget=_int("HISTORY_CHAR_BUDGET", 8000, 500, 200000),
         history_retention_per_channel=_int("HISTORY_RETENTION_PER_CHANNEL", 1000, 50, 1000000),
         memory_top_k=_int("MEMORY_TOP_K", 8, 0, 50),
+        memory_max_per_user=_int("MEMORY_MAX_PER_USER", 400, 0, 100000),
         memory_min_importance=_int("MEMORY_MIN_IMPORTANCE", 3, 1, 5),
         memory_extract_every=_int("MEMORY_EXTRACT_EVERY", 3, 1, 50),
         user_cooldown_seconds=_float("USER_COOLDOWN_SECONDS", 2.0, 0.0, 60.0),

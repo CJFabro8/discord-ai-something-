@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,14 +32,39 @@ def _authorized(request: web.Request, token: str) -> bool:
     return bool(supplied) and hmac.compare_digest(supplied.encode(), token.encode())
 
 
+MAX_FAILURES = 8          # wrong tokens allowed per IP...
+FAILURE_WINDOW = 600.0    # ...per 10 minutes, then locked out for the rest of the window
+
+
 def create_app(bot: "SerisBot", token: str) -> web.Application:
     control = bot.control
+    failures: dict[str, list[float]] = {}
+
+    def _client_ip(request: web.Request) -> str:
+        forwarded = request.headers.get("X-Forwarded-For", "")
+        return (forwarded.split(",")[0].strip() if forwarded else request.remote) or "?"
 
     @web.middleware
     async def auth(request: web.Request, handler):
-        if request.path.startswith("/api/") and not _authorized(request, token):
-            return web.json_response({"error": "wrong token"}, status=401)
+        if request.path.startswith("/api/"):
+            ip = _client_ip(request)
+            now = time.monotonic()
+            recent = [t for t in failures.get(ip, []) if now - t < FAILURE_WINDOW]
+            if len(recent) >= MAX_FAILURES:
+                return web.json_response({"error": "too many wrong tokens; try again later"}, status=429)
+            if not _authorized(request, token):
+                recent.append(now)
+                failures[ip] = recent
+                if len(failures) > 1000:  # don't grow forever
+                    failures.clear()
+                log.warning("Control panel: wrong token from %s (%d/%d)", ip, len(recent), MAX_FAILURES)
+                return web.json_response({"error": "wrong token"}, status=401)
+            failures.pop(ip, None)
         return await handler(request)
+
+    async def healthz(_: web.Request) -> web.Response:
+        ready = bot.is_ready() if hasattr(bot, "is_ready") else True
+        return web.json_response({"ok": True, "discord": "connected" if ready else "connecting"})
 
     async def index(_: web.Request) -> web.Response:
         return web.Response(text=PAGE, content_type="text/html", headers={"Cache-Control": "no-store"})
@@ -75,6 +101,10 @@ def create_app(bot: "SerisBot", token: str) -> web.Application:
                 return web.json_response({"ok": True, "message": await control.rp_set_scene(str(data.get("scenario", "")))})
             if kind == "end":
                 return web.json_response({"ok": True, "message": await control.rp_end()})
+            if kind == "retry":
+                return web.json_response({"ok": True, "reply": await control.rp_retry()})
+            if kind == "continue":
+                return web.json_response({"ok": True, "reply": await control.rp_continue()})
         except (ControlError, AIError) as exc:
             return web.json_response({"error": str(exc)}, status=400)
         except Exception as exc:
@@ -140,6 +170,7 @@ def create_app(bot: "SerisBot", token: str) -> web.Application:
     app = web.Application(middlewares=[auth], client_max_size=64 * 1024)
     app.router.add_get("/", index)
     app.router.add_get("/avatar.webp", avatar)
+    app.router.add_get("/healthz", healthz)
     app.router.add_get("/api/state", state)
     app.router.add_get("/api/history", history)
     app.router.add_get("/api/rp", rp_state)

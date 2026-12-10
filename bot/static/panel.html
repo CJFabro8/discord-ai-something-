@@ -78,6 +78,10 @@ textarea{min-height:88px;resize:vertical}
 .tabs button.on{background:var(--card2);color:var(--text)}
 .rpchat{max-height:none;min-height:42vh;height:52vh}
 .msg.rp em{color:#c9b6ff}
+.msg.rp.me{max-width:100%;background:#1d1a26;border-color:#2e2742;color:#cfcbe0;line-height:1.55}
+.msg.rp .dlg{color:#fff;font-weight:500}
+.msg.rp .dlg::before,.msg.rp .dlg::after{content:none}
+.rptools{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
 .typing{align-self:flex-start;color:var(--dim);font-size:14px;padding:6px 4px}
 .typing span{animation:pulse 1s infinite}.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
 .scenebar{font-size:13.5px;color:var(--dim);margin-bottom:8px}.scenebar b{color:var(--text);font-weight:600}
@@ -123,12 +127,16 @@ textarea{min-height:88px;resize:vertical}
       <h2>Just you two</h2>
       <div class="scenebar" id="scenebar"></div>
       <div class="chat rpchat" id="rpchat"><div class="empty">Say hi. Whatever happens here, she remembers like it really happened.</div></div>
-      <textarea id="rptext" placeholder="talk to her… use *asterisks* for actions" style="margin-top:10px;min-height:70px"></textarea>
+      <textarea id="rptext" placeholder="what do you say or do? *asterisks* for actions" style="margin-top:10px;min-height:70px"></textarea>
       <div class="row">
         <button class="btn primary" id="rpsend" onclick="rpSend()">Send</button>
       </div>
+      <div class="rptools">
+        <button class="btn" onclick="rpTool('continue')">▶ Continue</button>
+        <button class="btn" onclick="rpTool('retry')">↻ Retry last</button>
+      </div>
       <div class="row"><button class="btn" onclick="rpEnd()">End &amp; remember</button></div>
-      <div class="hint">"End &amp; remember" saves this into her memory now and starts a fresh session. She also saves memories on her own as you talk. Use ((double parentheses)) to step outside the moment.</div>
+      <div class="hint">Written like a story: she narrates the scene and plays herself, and never acts for you. ▶ Continue lets the scene move on, ↻ Retry rerolls her last reply. "End &amp; remember" saves it into her memory now and starts fresh. Use ((double parentheses)) to talk outside the story.</div>
     </div>
   </div>
 
@@ -384,7 +392,11 @@ document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => setTab(
 
 /* hangout */
 let rpBusy = false, rpPresets = [];
-function fmtRp(text) { return esc(text).replace(/\*([^*\n]{1,300})\*/g, '<em>*$1*</em>') }
+function fmtRp(text) {
+  return esc(text)
+    .replace(/\*([^*\n]{1,300})\*/g, '<em>$1</em>')
+    .replace(/(&quot;|“)([^"“”<]{1,600}?)(&quot;|”)/g, '<span class="dlg">“$2”</span>');
+}
 function renderRp(messages, pending) {
   const box = $('rpchat');
   if (!messages.length && !pending) { box.innerHTML = '<div class="empty">Say hi. Whatever happens here, she remembers like it really happened.</div>'; return }
@@ -420,6 +432,15 @@ async function rpSend() {
   renderRp(rpMessages, true);
   try { await api('/api/rp/send', { text }); }
   catch (e) { toast(e.message, true); $('rptext').value = text }
+  finally { rpBusy = false; $('rpsend').disabled = false; rpLoad() }
+}
+async function rpTool(kind) {
+  if (rpBusy) return;
+  rpBusy = true; $('rpsend').disabled = true;
+  if (kind === 'retry') { const i = rpMessages.map(m => m.role).lastIndexOf('assistant'); if (i >= 0) rpMessages = rpMessages.slice(0, i) }
+  renderRp(rpMessages, true);
+  try { await api('/api/rp/' + kind, {}) }
+  catch (e) { toast(e.message, true) }
   finally { rpBusy = false; $('rpsend').disabled = false; rpLoad() }
 }
 async function rpEnd() {
